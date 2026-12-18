@@ -109,6 +109,8 @@ TOOL_NAMES = [
     "map_save",
     "lua_bridge_status",
     "lua_extension_reload",
+    "retail_inspect",
+    "mod_time_trial",
     "mod_scaffold",
     "mod_file_list",
     "mod_file_read",

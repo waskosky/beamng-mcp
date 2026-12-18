@@ -17,6 +17,7 @@ from mcp.types import ToolAnnotations
 from pydantic import StrictBool
 from starlette.responses import JSONResponse
 
+from .adapters.retail_mcp import GroundQuery, MountedTrial, inspect_retail
 from .config import Settings
 from .errors import BeamNGMCPError, SafetyInterlockError
 from .models import (
@@ -56,6 +57,7 @@ from .models import (
 )
 from .runtime import Runtime
 from .services.jbeam import MATERIAL_CATALOG_VERSION, MATERIAL_PRESETS
+from .services.time_trial import TrialRequest, author_time_trial
 from .structural_models import (
     AssetStage,
     AssetStageRequest,
@@ -570,6 +572,20 @@ def create_mcp_server(
             "reload the GELua bridge",
             lambda: app_runtime.reload_lua_extension(name),
         )
+
+    @mcp.tool(annotations=READ_ONLY)
+    @tool_guard
+    async def retail_inspect(
+        course: MountedTrial | None = None, ground: GroundQuery | None = None
+    ) -> OperationResult:
+        """Discover retail MCP tools, read a mounted course, or sample the loaded terrain."""
+        return await inspect_retail(course, ground=ground)
+
+    @mcp.tool(annotations=DESTRUCTIVE)
+    @tool_guard
+    async def mod_time_trial(request: TrialRequest) -> OperationResult:
+        """Preview, create, inspect, edit, or package a course with its vehicle configuration."""
+        return await _to_thread(author_time_trial, app_runtime.mods, request)
 
     @mcp.tool(annotations=DESTRUCTIVE)
     @tool_guard

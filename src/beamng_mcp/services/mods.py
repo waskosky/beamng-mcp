@@ -10,10 +10,14 @@ import secrets
 import stat
 import tempfile
 import zipfile
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from threading import RLock
 from typing import BinaryIO
+
+from filelock import FileLock, Timeout
 
 from ..config import WorkspaceSettings
 from ..errors import ConflictError, NotFoundError, SafetyInterlockError, WorkspaceError
@@ -164,6 +168,29 @@ class ModWorkspace:
             self.artifacts.mkdir(parents=True, exist_ok=True)
             self._assert_no_reparse_components(self.root)
             self._assert_no_reparse_components(self.artifacts)
+
+    @contextmanager
+    def project_transaction(self, mod_name: str) -> Iterator[None]:
+        """Serialize writers and packaging across MCP processes sharing one mod."""
+        with self._lock:
+            self._mod_root(mod_name, must_exist=False)
+            lock_path = self.root / ".locks" / f"{mod_name}.lock"
+            self._assert_no_reparse_components(lock_path)
+            lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._assert_no_reparse_components(lock_path)
+            try:
+                lock_state = lock_path.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                if not stat.S_ISREG(lock_state.st_mode) or lock_state.st_nlink != 1:
+                    raise WorkspaceError("Expected a regular private workspace lock file")
+            lock = FileLock(str(lock_path), timeout=10, is_singleton=True)
+            try:
+                with lock:
+                    yield
+            except Timeout as exc:
+                raise ConflictError(f"Mod {mod_name!r} is busy; retry the operation") from exc
 
     def _mod_root(self, mod_name: str, *, must_exist: bool = True) -> Path:
         if not MOD_NAME.fullmatch(mod_name):
@@ -398,7 +425,7 @@ class ModWorkspace:
         author: str,
         kind: str = "lua",
     ) -> list[ModFileInfo]:
-        with self._lock:
+        with self.project_transaction(mod_name):
             directories = {
                 "lua": ["lua/ge/extensions"],
                 "vehicle": ["vehicles"],
@@ -468,7 +495,7 @@ class ModWorkspace:
         with recovery copies so a failed commit restores the previous bundle.
         """
 
-        with self._lock:
+        with self.project_transaction(mod_name):
             if not contents:
                 raise WorkspaceError("A mod bundle must contain at least one file")
 
@@ -626,7 +653,7 @@ class ModWorkspace:
             return [final_by_path[path] for path in sorted(normalized)]
 
     def write_file(self, request: ModFileWrite) -> ModFileInfo:
-        with self._lock:
+        with self.project_transaction(request.mod_name):
             encoded = request.content.encode("utf-8")
             if len(encoded) > self.settings.max_file_bytes:
                 raise WorkspaceError(
@@ -786,13 +813,20 @@ class ModWorkspace:
                 issues=issues,
             )
 
-    def pack(self, mod_name: str) -> ModArtifact:
-        with self._lock:
+    def pack(
+        self, mod_name: str, *, expected_sha256: Mapping[str, str] | None = None
+    ) -> ModArtifact:
+        with self.project_transaction(mod_name):
             validation = self.validate(mod_name)
             if not validation.valid:
                 raise WorkspaceError("Cannot pack a mod with validation errors")
             root = self._mod_root(mod_name)
             files = self.list_files(mod_name)
+            if expected_sha256:
+                current = {item.path: item.sha256 for item in files}
+                for path, digest in expected_sha256.items():
+                    if current.get(path) != digest:
+                        raise ConflictError(f"File changed before packaging: {path}")
             self.ensure()
             destination = self.artifacts / f"{mod_name}.zip"
             self._assert_no_reparse_components(destination)
@@ -805,7 +839,11 @@ class ModWorkspace:
                 with os.fdopen(descriptor, "w+b") as handle:
                     with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                         for info in files:
-                            archive.writestr(info.path, self._read_stable_bytes(root, info))
+                            entry = zipfile.ZipInfo(info.path, date_time=(1980, 1, 1, 0, 0, 0))
+                            entry.create_system = 3
+                            entry.external_attr = 0o100644 << 16
+                            entry.compress_type = zipfile.ZIP_DEFLATED
+                            archive.writestr(entry, self._read_stable_bytes(root, info))
                     handle.flush()
                     os.fsync(handle.fileno())
 

@@ -107,6 +107,15 @@ Per-file, file-count, and total-byte quotas are enforced while reading, writing,
 packing. Installation is disabled unless the operator sets `workspace.allow_mod_install = true`;
 the MCP call must still confirm. An approved overwrite receives a timestamped backup.
 
+Time-trial creation uses the same bundle writer. Per-mod locks coordinate
+workspace writes and packaging across companion instances. The course declares
+a separate standing-start node and a linked series of visible checkpoints.
+Packaging checks the reviewed race revision and the paired mission,
+configuration and selector hashes before building the reproducible archive.
+The retail inspector discovers native MCP methods at the local game endpoint
+and issues typed terrain and fixed course readback calls.
+
+
 Lua authored through the workspace is inert until BeamNG activates an installed package. Once
 installed, it executes with the privileges of BeamNG's Lua VM. Static validation is useful QA, not
 a sandbox or proof that authored code is safe.
