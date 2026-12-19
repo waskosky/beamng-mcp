@@ -67,7 +67,7 @@ async def test_connect_uses_the_configured_direct_simulator_binary(
         assert status.connected is True
         assert captured["constructor"] == {
             "home": str(settings.home),
-            "binary": "Bin64\\BeamNG.drive.x64.exe",
+            "binary": str(Path("Bin64") / "BeamNG.drive.x64.exe"),
             "user": str(settings.user.parent),
             "quit_on_close": False,
         }

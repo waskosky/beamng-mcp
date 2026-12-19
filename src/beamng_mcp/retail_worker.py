@@ -95,6 +95,10 @@ class FieldError(ValueError):
     """A bounded rejection that can be returned to the operator."""
 
 
+class NotSent(FieldError):
+    """An admission refusal before the mutating dispatch boundary."""
+
+
 def _command(profile: str, payload: dict[str, Any]) -> str:
     method = payload.get("action")
     params = payload.get("params")
@@ -195,15 +199,21 @@ async def _execute(
             if counters["observed"]
             else ("Windows memory counters unavailable")
         )
-        raise FieldError(f"{reason}. Request not sent. Stop or release, then check session status.")
+        raise NotSent(f"{reason}. Request not sent. Stop or release, then check session status.")
+
+    declined = False
 
     async def admitted(peer: GamePeer) -> dict[str, Any]:
+        nonlocal declined
         # Discovery can take seconds. Sample again at the last local boundary.
         if stage and pressure and not pressure.observe()["admission"][stage]:
-            return {"error": "Memory reserve fell during discovery. Request not sent."}
+            declined = True
+            return {}
         return await _world(peer, code)
 
     response = await link.execute(admitted)
+    if declined:
+        raise NotSent("Memory reserve fell during discovery. Request not sent.")
     response.setdefault("nativeTransport", {})["nativeRequests"] = 1
     if "error" in response:
         raise FieldError(response["error"])
@@ -234,6 +244,8 @@ async def serve() -> None:
                     link, req["profileKey"], req["channel"], req["payload"], pressure
                 )
                 reply = {"id": rid, "data": data}
+            except NotSent as exc:
+                reply = {"id": rid, "error": str(exc)[:240], "notSent": True}
             except FieldError as exc:
                 reply = {"id": rid, "error": str(exc)[:240]}
             except Exception:

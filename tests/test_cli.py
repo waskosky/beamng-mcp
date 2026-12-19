@@ -86,16 +86,19 @@ def test_doctor_reports_an_advertised_loadable_onnx_cuda_provider_library(
     monkeypatch.setattr("beamng_mcp.cli._load", lambda _path: settings)
     monkeypatch.setattr("beamng_mcp.cli.detect_installation", lambda _settings: installation)
     monkeypatch.setattr("beamng_mcp.cli._gpu_info", lambda: {})
-    monkeypatch.setattr("beamng_mcp.cli.sys.platform", "win32")
-    monkeypatch.setattr(
-        "beamng_mcp.cli.ctypes.WinDLL",
-        lambda path: loaded.append(Path(path)) or object(),
-        raising=False,
-    )
-    readiness = _onnx_provider_library_readiness(
-        onnxruntime,
-        ["CUDAExecutionProvider", "CPUExecutionProvider"],
-    )
+    # Limit the simulated Windows loader to provider discovery. Leaking win32
+    # into shutil.which calls Windows-only helpers on Linux.
+    with monkeypatch.context() as provider:
+        provider.setattr("beamng_mcp.cli.sys.platform", "win32")
+        provider.setattr(
+            "beamng_mcp.cli.ctypes.WinDLL",
+            lambda path: loaded.append(Path(path)) or object(),
+            raising=False,
+        )
+        readiness = _onnx_provider_library_readiness(
+            onnxruntime,
+            ["CUDAExecutionProvider", "CPUExecutionProvider"],
+        )
     monkeypatch.setattr(
         "beamng_mcp.cli._vision_runtime_info",
         lambda: {

@@ -79,7 +79,7 @@ async def test_no_mutation_at_low_reserve(
     response = ram.classify(64 * G, 63 * G, 12 * G, 55 * G)
     monkeypatch.setattr(ram, "sample", lambda: response)
     link = AsyncMock()
-    with pytest.raises(worker.FieldError, match="Request not sent"):
+    with pytest.raises(worker.NotSent, match="Request not sent"):
         await worker._execute(link, PROFILE, "world", call(action, op))
     link.execute.assert_not_awaited()
 
@@ -235,7 +235,7 @@ async def test_drop_during_request_blocks_the_next_write_but_allows_release(
 
     link.execute.side_effect = drop
     await worker._execute(link, PROFILE, "world", call("world.edit", "apply"), pressure)
-    with pytest.raises(worker.FieldError, match="Request not sent"):
+    with pytest.raises(worker.NotSent, match="Request not sent"):
         await worker._execute(link, PROFILE, "world", call("world.control", "drive"), pressure)
     link.execute.side_effect = None
     link.execute.return_value = {"ok": True}
@@ -260,6 +260,6 @@ async def test_pressure_rechecked_after_native_discovery(monkeypatch: pytest.Mon
 
     link = AsyncMock()
     link.execute.side_effect = execute
-    with pytest.raises(worker.FieldError, match="during discovery"):
+    with pytest.raises(worker.NotSent, match="during discovery"):
         await worker._execute(link, PROFILE, "world", call("world.edit", "apply"), pressure)
     send.assert_not_called()
