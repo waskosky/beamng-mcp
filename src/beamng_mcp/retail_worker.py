@@ -157,6 +157,9 @@ async def _world(peer: GamePeer, code: str) -> dict[str, Any]:
         peer.check_build(BUILD)
         if "capabilities" in result:
             result["advertisedToolCount"] = len(peer.names)
+            result["advertisedToolNamesSha256"] = hashlib.sha256(
+                "\n".join(sorted(peer.names)).encode()
+            ).hexdigest()
     return result
 
 

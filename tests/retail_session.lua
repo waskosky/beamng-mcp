@@ -155,3 +155,22 @@ do
  assert(check().error)
  print("bounded VFS verification passed")
 end
+
+do
+ local observe=dofile(root.."/lua/ge/extensions/raiSession/observe.lua")
+ local function sample()
+   return observe.read({fps={.02}}, {}, {operation="performance"},{}).performance
+ end
+ Engine={}
+ assert(not sample().vram.observed)
+ Engine.Render={getVRAMUsage=function() return 123 end}
+ assert(sample().vram.units=="unknown" and sample().vram.rawValue==123 and not sample().vramBytes)
+ Engine.Render.getVRAMUsage=function() return {usedBytes=12345,availableBytes=-10,extra="private"} end
+ local p=sample()
+ assert(p.vramBytes==12345 and not p.vram.extra and not p.vram.availableBytes)
+ Engine.Render.getVRAMUsage=function() error("unavailable") end
+ assert(not sample().vram.observed)
+ Engine.getCurrentFpsLimitReason=function() return {focused=true,cap=30,log="unrelated"} end
+ assert(sample().fpsLimit.focused and sample().fpsLimit.cap==30 and not sample().fpsLimit.log)
+ print("bounded renderer observations passed")
+end

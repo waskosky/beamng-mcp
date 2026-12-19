@@ -276,3 +276,20 @@ def test_world_package_read_is_index_only_and_requires_headroom() -> None:
     for extra in ({"page": 0}, {"page": True}, {"path": "foo"}, {"worldDigest": "x"}):
         with pytest.raises(worker.FieldError):
             worker._command(PROFILE, {**request, "params": {**request["params"], **extra}})
+
+
+async def test_discovery_binds_sorted_tool_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+
+    from beamng_mcp.adapters.retail_session import GamePeer
+
+    names = frozenset(["run_lua", "z", "a"])
+    peer = GamePeer(AsyncMock(), {}, names)
+    monkeypatch.setattr(
+        worker,
+        "_read_tool",
+        AsyncMock(return_value={"sessionId": "x", "build": worker.BUILD, "capabilities": []}),
+    )
+    result = await worker._world(peer, "placeholder")
+    assert result["advertisedToolCount"] == 3
+    assert result["advertisedToolNamesSha256"] == hashlib.sha256(b"a\nrun_lua\nz").hexdigest()

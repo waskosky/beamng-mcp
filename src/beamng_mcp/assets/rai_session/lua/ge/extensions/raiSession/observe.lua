@@ -160,15 +160,56 @@ local function readContext(out,p)
   return out
 end
 
+local function numeric(n)
+  return type(n)=="number" and n==n and math.abs(n)<1e18
+end
+local function videoMemory()
+  local out={observed=false,units="unknown"}
+  local renderer=Engine and Engine.Render
+  if not renderer or not renderer.getVRAMUsage then return out end
+  local ok,value=pcall(renderer.getVRAMUsage)
+  if not ok then return out end
+  -- A scalar has no documented unit in this build. Do not convert it to bytes.
+  if numeric(value) and value>=0 then out.observed=true out.rawValue=value end
+  if type(value)=="table" then
+    for _,key in ipairs({"usedBytes","usageBytes","availableBytes","budgetBytes","totalBytes"}) do
+      if numeric(value[key]) and value[key]>=0 then
+        out[key]=value[key]
+        out.observed=true
+        out.units="bytes"
+      end
+    end
+  end
+  return out
+end
+
 local function metrics(S)
   local raw={}
-  if Engine.Debug and Engine.Debug.getLastPerformanceMetrics then Engine.Debug.getLastPerformanceMetrics(raw) end
-  local out={frameTimesS=S.fps,metrics={}}
+  if Engine.Debug and Engine.Debug.getLastPerformanceMetrics then pcall(Engine.Debug.getLastPerformanceMetrics,raw) end
+  local out={frameTimesS=S.fps,metrics={},vram=videoMemory()}
+  local count=0
   for k,v in pairs(raw) do
-    if type(v)=="number" and type(k)=="string" and k:match("^[%w_ ]+$") then out.metrics[k]=v end
+    if numeric(v) and type(k)=="string" and #k<=64 and k:match("^[%w_ ]+$") then
+      if count>=64 then out.truncated=true break end
+      count=count+1
+      out.metrics[k]=v
+    end
   end
-  if Engine.getCurrentFpsLimitReason then out.fpsLimit=Engine.getCurrentFpsLimitReason() end
-  if Engine.Render and Engine.Render.getVRAMUsage then out.vramBytes=Engine.Render.getVRAMUsage() end
+  if Engine.getCurrentFpsLimitReason then
+    local ok,limits=pcall(Engine.getCurrentFpsLimitReason)
+    if ok and type(limits)=="table" then
+      out.fpsLimit={}
+      local n=0
+      for k,v in pairs(limits) do
+        if n<16 and type(k)=="string" and #k<=48 and k:match("^[%w_ ]+$") and
+          (numeric(v) or type(v)=="boolean") then
+          n=n+1
+          out.fpsLimit[k]=v
+        end
+      end
+    elseif ok and (numeric(limits) or type(limits)=="boolean") then out.fpsLimit=limits end
+  end
+  out.vramBytes=out.vram.usedBytes or out.vram.usageBytes
   return out
 end
 
