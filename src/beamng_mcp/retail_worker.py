@@ -8,6 +8,7 @@ requires the marked profile and checks the game build in the same engine call.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import re
@@ -145,7 +146,11 @@ async def _world(peer: GamePeer, code: str) -> dict[str, Any]:
 
 
 async def _execute(
-    link: RetailSession, profile: str, channel: str, payload: dict[str, Any]
+    link: RetailSession,
+    profile: str,
+    channel: str,
+    payload: dict[str, Any],
+    pressure: retail_resources.PressureWindow | None = None,
 ) -> dict[str, Any]:
     if channel == "inspect" and set(payload) <= {"batch", "course", "ground"}:
         # Compatibility path. These three immutable read templates never mutate the game.
@@ -181,7 +186,7 @@ async def _execute(
         raise FieldError("Unknown native channel")
     code = _command(profile, payload)
     stage = retail_resources.phase(payload["action"], payload["params"]["operation"])
-    counters = retail_resources.sample()
+    counters = pressure.observe() if pressure else retail_resources.sample()
     if stage and not counters["admission"][stage]:
         # Never substitute a new mutation for a rejected write. In particular a
         # rejected heartbeat cannot extend control. Both game clocks expire it.
@@ -191,17 +196,28 @@ async def _execute(
             else ("Windows memory counters unavailable")
         )
         raise FieldError(f"{reason}. Request not sent. Stop or release, then check session status.")
-    response = await link.execute(lambda peer: _world(peer, code))
+
+    async def admitted(peer: GamePeer) -> dict[str, Any]:
+        # Discovery can take seconds. Sample again at the last local boundary.
+        if stage and pressure and not pressure.observe()["admission"][stage]:
+            return {"error": "Memory reserve fell during discovery. Request not sent."}
+        return await _world(peer, code)
+
+    response = await link.execute(admitted)
     response.setdefault("nativeTransport", {})["nativeRequests"] = 1
     if "error" in response:
         raise FieldError(response["error"])
     if payload["params"]["operation"] in {"status", "performance", "capabilities"}:
-        response["hostMemory"] = counters
+        response["hostMemory"] = pressure.observe() if pressure else counters
+        if pressure:
+            response["memoryWindow"] = pressure.summary()
     return response
 
 
 async def serve() -> None:
     link = RetailSession()
+    pressure = retail_resources.PressureWindow()
+    monitor = asyncio.create_task(pressure.watch())
     try:
         while True:
             line = await asyncio.to_thread(sys.stdin.buffer.readline, LIMIT + 1)
@@ -214,13 +230,16 @@ async def serve() -> None:
                 rid = req["id"]
                 if not re.fullmatch("[0-9a-f]{24}", rid):
                     return
-                data = await _execute(link, req["profileKey"], req["channel"], req["payload"])
+                data = await _execute(
+                    link, req["profileKey"], req["channel"], req["payload"], pressure
+                )
                 reply = {"id": rid, "data": data}
             except FieldError as exc:
                 reply = {"id": rid, "error": str(exc)[:240]}
             except Exception:
                 reply = {
                     "id": rid,
+                    "uncertain": True,
                     "error": "Game session unavailable or invalid reply. Inspect before retrying.",
                 }
             encoded = json.dumps(reply, allow_nan=False, separators=(",", ":")).encode() + b"\n"
@@ -229,6 +248,9 @@ async def serve() -> None:
             sys.stdout.buffer.write(encoded)
             sys.stdout.buffer.flush()
     finally:
+        monitor.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await monitor
         await link.close()
 
 

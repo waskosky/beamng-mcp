@@ -180,7 +180,13 @@ release acknowledgement before reacquiring control.
 
 Run `python -I -B -m beamng_mcp.retail_resources` on Windows with the game
 closed to read physical and commit capacity. The worker checks available
-capacity before expensive operations. Release, cancellation, inspection and
+capacity before expensive operations and again before sending them after discovery.
+While the private worker is running it samples once per second and at request
+boundaries. After a low or missing reading, that phase needs three healthy
+readings spanning at least two seconds without a sampling gap over two seconds.
+Status, performance and capabilities include a bounded `memoryWindow` of up to
+120 readings, drop count, minima and recovering phases. Video memory is unknown.
+A low reading cannot interrupt an already issued game operation. Release, cancellation, inspection and
 cleanup remain available on low or missing counters. The installer's launch
 check and the worker's admission limits do not prevent all out-of-memory
 failures. Keep this test separate from heavy builds. The older BeamNGpy and

@@ -183,3 +183,83 @@ def test_invalid_identity_never_becomes_code() -> None:
         worker.ProfilePin("a" * 64, "]=]").guard()
     with pytest.raises(ValueError):
         worker.ProfilePin("a" * 60 + "]=]", worker.BUILD).guard()
+
+
+def test_window_latches_each_phase_across_busy_recovery_and_sampling_gaps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0.0]
+    high = ram.classify(88 * G, 55 * G, 20 * G, 64 * G)
+    low = ram.classify(88 * G, 79 * G, 6 * G, 64 * G)
+    unknown = {"observed": False, "admission": dict.fromkeys(ram.RESERVES, False)}
+    counter = [high]
+    monkeypatch.setattr(ram, "sample", lambda: counter[0])
+    monkeypatch.setattr(ram.time, "monotonic", lambda: clock[0])
+    window = ram.PressureWindow()
+    assert all(window.observe()["admission"].values())
+    counter[0] = low
+    assert window.observe()["admission"]["continue"]
+    counter[0] = high
+    for _ in range(100):
+        assert not window.observe()["admission"]["mutate"]
+    for instant in (1, 7, 8):
+        clock[0] = instant
+        assert not window.observe()["admission"]["mutate"]
+    clock[0] = 9
+    assert all(window.observe()["admission"].values())
+    counter[0] = unknown
+    for _ in range(130):
+        window.observe()
+    summary = window.summary()
+    assert summary["dropped"] == 116 and summary["unobserved"] == 120
+    assert summary["minimumCommitBytes"] is None
+    assert summary["minimumPhysicalBytes"] is None
+    assert summary["vramAvailableBytes"] is None
+
+
+async def test_drop_during_request_blocks_the_next_write_but_allows_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    high = ram.classify(88 * G, 55 * G, 20 * G, 64 * G)
+    low = ram.classify(88 * G, 85 * G, 2 * G, 64 * G)
+    counter = [high]
+    monkeypatch.setattr(ram, "sample", lambda: counter[0])
+    pressure = ram.PressureWindow()
+    link = AsyncMock()
+
+    async def drop(*args: Any) -> dict[str, Any]:
+        counter[0] = low
+        pressure.observe()
+        counter[0] = high
+        return {"ok": True}
+
+    link.execute.side_effect = drop
+    await worker._execute(link, PROFILE, "world", call("world.edit", "apply"), pressure)
+    with pytest.raises(worker.FieldError, match="Request not sent"):
+        await worker._execute(link, PROFILE, "world", call("world.control", "drive"), pressure)
+    link.execute.side_effect = None
+    link.execute.return_value = {"ok": True}
+    await worker._execute(link, PROFILE, "world", call("world.control", "release"), pressure)
+    row = await worker._execute(link, PROFILE, "world", call("world.session", "status"), pressure)
+    assert row["memoryWindow"]["minimumCommitBytes"] == 3 * G
+    assert "mutate" in row["memoryWindow"]["recovering"]
+    assert link.execute.await_count == 3
+
+
+async def test_pressure_rechecked_after_native_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    pressure = ram.PressureWindow()
+    values = iter(
+        [ram.classify(88 * G, 40 * G, 32 * G, 64 * G), ram.classify(88 * G, 85 * G, 2 * G, 64 * G)]
+    )
+    monkeypatch.setattr(ram, "sample", lambda: next(values))
+    send = AsyncMock()
+    monkeypatch.setattr(worker, "_world", send)
+
+    async def execute(fn: Any) -> Any:
+        return await fn(AsyncMock())
+
+    link = AsyncMock()
+    link.execute.side_effect = execute
+    with pytest.raises(worker.FieldError, match="during discovery"):
+        await worker._execute(link, PROFILE, "world", call("world.edit", "apply"), pressure)
+    send.assert_not_called()

@@ -6,9 +6,12 @@ No polling thread, GPU capture, process inventory or edits to machine settings.
 
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import json
 import sys
+import time
+from collections import deque
 from typing import Any
 
 GIB = 1024**3
@@ -78,6 +81,64 @@ def sample() -> dict[str, Any]:
         )
     except (AttributeError, ValueError, OSError):
         return {"observed": False, "admission": {stage: False for stage in RESERVES}}
+
+
+class PressureWindow:
+    """Watch one private worker. Record phase minima without collecting process identities.
+
+    A brief recovery between samples must not reopen admission. Observations made
+    at request time still apply immediately. There is no in-flight replay or
+    background simulator call.
+    """
+
+    def __init__(self) -> None:
+        self._recent: deque[tuple[float, int | None, int | None]] = deque(maxlen=120)
+        self._recovery: dict[str, tuple[float, float, int]] = {}
+        self._dropped = 0
+
+    def observe(self) -> dict[str, Any]:
+        row = sample()
+        now = time.monotonic()
+        if len(self._recent) == self._recent.maxlen:
+            self._dropped += 1
+        self._recent.append(
+            (now, row.get("commitRemainingBytes"), row.get("physicalAvailableBytes"))
+        )
+        admission = dict(row["admission"])
+        for phase, ok in admission.items():
+            if not row["observed"] or not ok:
+                self._recovery[phase] = (now, now, 0)
+            elif phase in self._recovery:
+                first, last, count = self._recovery[phase]
+                if now - last > 2 or now < last or not count:
+                    first, last, count = now, now, 1
+                elif now - last >= 0.9:
+                    last, count = now, count + 1
+                if count >= 3 and now - first >= 2:
+                    del self._recovery[phase]
+                else:
+                    self._recovery[phase] = (first, last, count)
+            if phase in self._recovery:
+                admission[phase] = False
+        return dict(row, admission=admission)
+
+    def summary(self) -> dict[str, Any]:
+        rows = list(self._recent)
+        return {
+            "samples": len(rows),
+            "dropped": self._dropped,
+            "spanSeconds": round(rows[-1][0] - rows[0][0], 3) if rows else 0,
+            "unobserved": sum(c is None or p is None for _, c, p in rows),
+            "minimumCommitBytes": min((c for _, c, _ in rows if c is not None), default=None),
+            "minimumPhysicalBytes": min((p for _, _, p in rows if p is not None), default=None),
+            "recovering": sorted(self._recovery),
+            "vramAvailableBytes": None,
+        }
+
+    async def watch(self) -> None:
+        while True:
+            self.observe()
+            await asyncio.sleep(1)
 
 
 def phase(action: str, op: str) -> str | None:
