@@ -177,3 +177,27 @@ do
  assert(sample().fpsLimit.focused and sample().fpsLimit.cap==30 and not sample().fpsLimit.log)
  print("bounded renderer observations passed")
 end
+
+do
+ local observe=dofile(root.."/lua/ge/extensions/raiSession/observe.lua")
+ function vec3(x,y,z) return {x=x,y=y,z=z} end
+ core_terrain={getTerrainHeight=function() return 0 end}
+ local count=0
+ function castRayStatic(p,d,depth)
+   count=count+1
+   if d.z<0 then return p.z>=8 and p.z-8 or p.z end
+   return p.z<7 and 7-p.z or depth
+ end
+ local pair={operation="survey",points={{10,20,3},{10,20,9}},depthM=12,paired=true}
+ local rows=observe.read({}, {}, pair,{}).samples
+ assert(count==4 and rows[1].ceilingZ==7 and rows[1].surfaceZ==0)
+ assert(rows[2].surfaceZ==8 and rows[2].upperHit==false)
+ for i=3,65 do pair.points[i]={0,0,1} end
+ assert(observe.read({}, {}, pair,{}).error and count==4)
+ pair.paired=nil
+ assert(#observe.read({}, {}, pair,{}).samples==65 and count==69)
+ local ring={counter=260,events={{id=259},{id=260}}}
+ local packet=observe.read(ring, {}, {operation="events",after=1,limit=1},{})
+ assert(packet.recordsProduced==260 and packet.recordsDropped==258 and packet.truncated)
+ print("two-sided static queries and dropped ring counts passed")
+end

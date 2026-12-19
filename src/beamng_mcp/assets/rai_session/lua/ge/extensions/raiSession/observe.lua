@@ -47,10 +47,18 @@ local function camera()
     mode=core_camera.getActiveCamName(0),fovDeg=core_camera.getFovDeg()}
 end
 
-local function survey(p,depth)
+local function survey(p,depth,paired)
   local d=castRayStatic(p,vec3(0,0,-1),depth)
   local z=core_terrain.getTerrainHeight(p)
   local result={probe=point(p),terrainZ=z,hit=d>=0 and d<depth}
+  if paired then
+    local upper=castRayStatic(p,vec3(0,0,1),depth)
+    if type(upper)~="number" or upper~=upper or upper<0 or d~=d or d<0 then
+      return {probe=point(p),unreadable=true}
+    end
+    result.upperHit=upper<depth
+    if result.upperHit then result.ceilingZ=p.z+upper end
+  end
   if result.hit then
     result.surfaceZ=p.z-d
     if z then result.clearanceM=result.surfaceZ-z end
@@ -262,7 +270,12 @@ function M.read(S,out,p,projects)
     out.performance=metrics(S)
   elseif op=="survey" then
     out.samples={}
-    for i,pos in ipairs(p.points) do out.samples[i]=survey(vec(pos),p.depthM or 500) end
+    local depth=p.depthM or 500
+    if type(p.points)~="table" or #p.points<1 or #p.points>(p.paired and 64 or 128) or
+       type(depth)~="number" or depth<.1 or depth>2000 or depth~=depth then
+      return {error="Invalid bounded survey"}
+    end
+    for i,pos in ipairs(p.points) do out.samples[i]=survey(vec(pos),depth,p.paired) end
   elseif op=="context" or op=="roads" or op=="occupancy" then
     out.projects=projects
     return readContext(out,p)
@@ -280,6 +293,9 @@ function M.read(S,out,p,projects)
   elseif op=="events" or op=="history" or op=="incidents" then
     local source=op=="events" and S.events or op=="history" and S.frames or S.incidents
     out.records={}
+    local total=op=="events" and S.counter or op=="history" and S.frameId or S.incidentCount
+    out.recordsProduced=total or 0
+    out.recordsDropped=math.max(0,out.recordsProduced-#source)
     out.oldestAvailable=source[1] and source[1].id
     out.lastAvailable=source[#source] and source[#source].id
     local start=1

@@ -44,6 +44,7 @@ local function reset(level)
   control.stop(S,"world")
   S.workspaces,S.probes,S.frameId,S.faults={},{},0,{}
   S.leases,S.lastRelease,S.lastKey,S.spawned,S.owner={},{},{},{},nil
+  S.incidentCount=0
   S.epoch = S.epoch+1
   S.level,S.id,S.clock,S.wall,S.sampleAt,S.counter = level,nil,0,0,0,0
   S.events,S.frames,S.incidents,S.fps,S.index = {},{},{},{},nil
@@ -90,7 +91,8 @@ local function sample()
       local first=math.max(1,#S.frames-49)
       local window={}
       for i=first,#S.frames do window[#window+1]=S.frames[i] end
-      S.incidents[#S.incidents+1]={id=e.id,kind=e.kind,detail=e.detail,frames=window,untilTime=S.wall+2}
+      S.incidentCount=S.incidentCount+1
+      S.incidents[#S.incidents+1]={id=e.id,ordinal=S.incidentCount,kind=e.kind,detail=e.detail,frames=window,untilTime=S.wall+2}
       if #S.incidents>4 then table.remove(S.incidents,1) end
     end
     S.lastDamage=player.damage
@@ -189,7 +191,7 @@ local function run(q)
       return packages.read(out,p,profile.world)
     end
     if profile.trial then out.trialBound={id=profile.trial.id,archive=profile.trial.archive} end
-    if p.operation=="status" or p.operation=="capabilities" then
+    if p.operation=="status" or p.operation=="capabilities" or p.operation=="context" then
       out.worldPackage=packages.describe(profile.world)
       local ui=extensions.ui_router and extensions.ui_router.getState()
       out.inputRoute=ui and ui.activeScope and ui.activeScope.routeName
@@ -203,7 +205,7 @@ local function run(q)
       return out
     end
     if p.operation=="telemetry" or p.operation=="telemetry_read" then return control.probe(S,out,p) end
-    if p.operation=="status" or p.operation=="snapshot" or p.operation=="capabilities" then
+    if p.operation=="status" or p.operation=="snapshot" or p.operation=="capabilities" or p.operation=="context" then
       control.status(S,out)
     end
     return observe.read(S,out,p,projects)

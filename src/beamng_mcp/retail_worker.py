@@ -238,7 +238,13 @@ async def _execute(
     response.setdefault("nativeTransport", {})["nativeRequests"] = 1
     if "error" in response:
         raise FieldError(response["error"])
-    if payload["params"]["operation"] in {"status", "performance", "capabilities"}:
+    if payload["params"]["operation"] in {
+        "status",
+        "performance",
+        "capabilities",
+        "context",
+        "survey",
+    }:
         response["hostMemory"] = pressure.observe() if pressure else counters
         if pressure:
             response["memoryWindow"] = pressure.summary()
