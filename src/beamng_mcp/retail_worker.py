@@ -66,6 +66,7 @@ ALLOWED = {
         "probe",
     },
     "world.session": {
+        "package_check",
         "trial",
         "levels",
         "telemetry",
@@ -114,6 +115,16 @@ def _command(profile: str, payload: dict[str, Any]) -> str:
         or not re.fullmatch("[0-9a-f]{64}", profile)
     ):
         raise FieldError("Unsupported session request")
+    if params.get("operation") == "package_check" and (
+        set(params) != {"operation", "worldDigest", "page"}
+        or not isinstance(params["worldDigest"], str)
+        or not re.fullmatch("[a-f0-9]{64}", params["worldDigest"])
+        or type(params["page"]) is not int
+        or not 1 <= params["page"] <= 4096
+        or not target.get("world")
+        or not target.get("sessionId")
+    ):
+        raise FieldError("Expected a pinned session, world digest and package page")
     args = json.dumps(
         dict(
             **payload,

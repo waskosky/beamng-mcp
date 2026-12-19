@@ -263,3 +263,16 @@ async def test_pressure_rechecked_after_native_discovery(monkeypatch: pytest.Mon
     with pytest.raises(worker.NotSent, match="during discovery"):
         await worker._execute(link, PROFILE, "world", call("world.edit", "apply"), pressure)
     send.assert_not_called()
+
+
+def test_world_package_read_is_index_only_and_requires_headroom() -> None:
+    request = call("world.session", "package_check")
+    request["params"].update(worldDigest="a" * 64, page=1)
+    with pytest.raises(worker.FieldError):
+        worker._command(PROFILE, request)
+    request["engineTarget"].update(sessionId="pinned", world="demo")
+    assert "package_check" in worker._command(PROFILE, request)
+    assert ram.phase("world.session", "package_check") == "mutate"
+    for extra in ({"page": 0}, {"page": True}, {"path": "foo"}, {"worldDigest": "x"}):
+        with pytest.raises(worker.FieldError):
+            worker._command(PROFILE, {**request, "params": {**request["params"], **extra}})

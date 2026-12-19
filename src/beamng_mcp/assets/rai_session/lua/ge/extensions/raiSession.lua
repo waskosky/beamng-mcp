@@ -2,6 +2,7 @@
 -- It only accepts the private companion protocol on the explicitly marked test profile.
 local M = {}
 local trial = require("raiSession/trial")
+local packages = require("raiSession/packages")
 local drive = require("raiSession/drive")
 local edit = require("raiSession/edit")
 local control = require("raiSession/control")
@@ -181,8 +182,15 @@ local function run(q)
   out.missionTransition=gameplay_missions_missionManager and
     gameplay_missions_missionManager.isCurrentlyProcessingStep() or false
   if q.action=="world.session" then
+    if p.operation=="package_check" then
+      if not t.sessionId or not t.world or out.transitioning or out.missionTransition then
+        return {error="Pin a stable world session before verifying package bytes"}
+      end
+      return packages.read(out,p,profile.world)
+    end
     if profile.trial then out.trialBound={id=profile.trial.id,archive=profile.trial.archive} end
     if p.operation=="status" or p.operation=="capabilities" then
+      out.worldPackage=packages.describe(profile.world)
       local ui=extensions.ui_router and extensions.ui_router.getState()
       out.inputRoute=ui and ui.activeScope and ui.activeScope.routeName
     end

@@ -142,6 +142,8 @@ class PressureWindow:
 
 
 def phase(action: str, op: str) -> str | None:
+    if action == "world.session" and op == "package_check":
+        return "mutate"
     if action == "world.session" or (action == "world.edit" and op in {"inspect", "check"}):
         return None
     if action == "scenario.run":

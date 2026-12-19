@@ -119,3 +119,39 @@ assert(wire.reason=="timeout")
 control.report(S,{id=9,key="four",state="released",reason="timeout"})
 assert(not next(S.leases))
 print("seat, unknown release, pause, mission and disconnect passed")
+
+-- Mounted content can lag disk. Reject stale overlays, absent entries,
+-- oversized reads and drift in the descriptor before trusting any member.
+do
+ local packages=dofile(root.."/lua/ge/extensions/raiSession/packages.lua")
+ local a,b,c=string.rep("a",64),string.rep("b",64),string.rep("c",64)
+ local files={["/settings/rai-world-index.json"]="index",["/art/x.dae"]="mesh",["/art/y.lua"]="code"}
+ local index={digest=a,pages={{{"art/x.dae",b,4,"track"},{"art/y.lua",c,4,"ride"}}}}
+ local pin={digest=a,indexSha256=a,files=2,pages=1,level="level",excludedMetadata=1}
+ local out={level="level"}
+ local params={worldDigest=a,page=1}
+ local hashes={index=a,mesh=b,code=c}
+ FS={fileSize=function(_,k) return files[k] and #files[k] or -1 end,
+     fileExists=function(_,k) return files[k]~=nil end}
+ function readFile(k) return files[k] end
+ function hashStringSHA256(s) return hashes[s] end
+ function jsonDecode(s) assert(s=="index") return index end
+ local function check() return packages.read(out,params,pin) end
+ assert(check().packageCheck.matched==2)
+ files["/art/x.dae"]="stale"
+ files["/art/y.lua"]=nil
+ local failed=check().packageCheck
+ assert(failed.matched==0 and failed.failures[1].reason=="size" and failed.failures[2].reason=="missing")
+ files["/art/x.dae"]="code"
+ assert(check().packageCheck.failures[1].reason=="content")
+ index.pages[1][1][1]="../out"
+ assert(check().error)
+ index.pages[1][1][1]="art/x.dae"
+ index.pages[1][1][3]=16777217
+ assert(check().error)
+ files["/settings/rai-world-index.json"]="other"
+ assert(check().error)
+ params.page=2
+ assert(check().error)
+ print("bounded VFS verification passed")
+end
