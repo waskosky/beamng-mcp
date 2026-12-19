@@ -108,6 +108,26 @@ def test_course_create_preview_change_and_deterministic_package(tmp_path: Path) 
                 assert hashlib.sha256(archive.read(path)).hexdigest() == digest
 
 
+def test_point_to_point_mission_has_retail_041_editor_defaults(tmp_path: Path) -> None:
+    workspace = ModWorkspace(WorkspaceSettings(root=tmp_path))
+    _create(workspace)
+    trial = InspectTrial(**IDENTITY, operation="inspect")
+    raw, _ = workspace.read_file(trial.mod_name, f"{trial.folder}/info.json")
+    mission = json.loads(raw)
+    assert mission["careerSetup"]["starsActive"] == {"justFinish": True}
+    data = mission["missionTypeData"]
+    assert data["startScreenText"] == ""
+    assert data["canChangeLapAmount"] is True
+    assert data["dynamicRewardsExponentForLaps"] == 1.0
+    for tier, base, per_lap in (("bronze", 10, 40), ("silver", 8, 35), ("gold", 6, 30)):
+        assert data[f"{tier}DynamicLapTimeBase"] == base
+        assert data[f"{tier}DynamicLapTimePerLap"] == per_lap
+    for action in ("flip", "recover"):
+        assert data[f"allow{action.title()}"] is True
+        assert data[f"{action}Limit"] == -1
+        assert data[f"{action}Penalty"] == 5
+
+
 def test_course_writers_reject_same_revision_after_another_write(tmp_path: Path) -> None:
     settings = WorkspaceSettings(root=tmp_path)
     first, second = ModWorkspace(settings), ModWorkspace(settings)

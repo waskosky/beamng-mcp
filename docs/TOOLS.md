@@ -134,6 +134,14 @@ Call `mod_time_trial` with a `request` containing the operation, a workspace
 `mod_name`, and a BeamNG `level`. Use `preview` or `create` with a `course` that
 defines the vehicle model, optional part and tuning overrides, a start pose and
 the ordered checkpoints. Use BeamNG world XYZ meters and XYZW quaternions.
+The vehicle faces the start rotation's local +Y axis. For a level start
+toward horizontal displacement `(dx, dy)`, use `a = atan2(dx, dy) / 2` and
+`[0, 0, sin(a), cos(a)]`. Verify the spawn in the game.
+
+New trials include the BeamNG.drive 0.41 time-trial editor defaults.
+The mission still awards only the completion star. On this build the game
+also looks for an optional `introFwd.camPath.json` in the mission folder.
+Author that path for the terrain if you want an intro camera.
 
 Use `inspect` to get the race file SHA-256 and stable checkpoint IDs. Provide
 `expected_revision` and a new position with `preview_move` or `move`. The move
@@ -145,6 +153,38 @@ Enable the native MCP server in BeamNG.drive to use `retail_inspect`. With empty
 arguments it lists advertised tools. A `ground` query samples the player
 vehicle's location or a supplied world point. A `course` query takes
 `mod_name`, `level` and `vehicle_model` and reads the package mounted in the game.
+
+The optional `batch` accepts a level, up to 256 scene names, up to 128 XYZ
+ray origins and an optional project ID. It reads the running build, level,
+project revisions, registered telemetry and requested bindings. The RAI
+adapter can include `previous_ids` for a same-session identity comparison.
+Absent objects and misses remain explicit. A returned resource name verifies
+a reference only. Look for truncated geometry before comparing road nodes.
+
+### Private retail session for RAI
+
+The paired RAI checkout installs a separate, unsaved session overlay in a
+marked disposable profile. The operator's Windows environment runs
+`python -I -B -u -m beamng_mcp.retail_worker` through a local stdio pipe.
+This integration is experimental and pins `0.41.0.0.332972`. It uses the
+game's native loopback interface. It adds no public MCP methods or network
+listener to the companion. Keep the game on a trusted test machine.
+
+Use the paired RAI runbook for installation, the verified profile command,
+control leases, trial checks and cleanup. The SDK client serializes game
+requests and expires after 120 seconds idle. A timeout invalidates the
+connection and the worker never replays a write. A private snapshot checks
+the profile, build and world on the same engine call. The vehicle-side lease
+handles human takeover, mode changes and loss of supervision. Check the
+release acknowledgement before reacquiring control.
+
+Run `python -I -B -m beamng_mcp.retail_resources` on Windows with the game
+closed to read physical and commit capacity. The worker checks available
+capacity before expensive operations. Release, cancellation, inspection and
+cleanup remain available on low or missing counters. The installer's launch
+check and the worker's admission limits do not prevent all out-of-memory
+failures. Keep this test separate from heavy builds. The older BeamNGpy and
+custom bridge compatibility matrix is independent of this retail adapter.
 
 ## Blender-evidenced soft-body authoring
 
@@ -223,3 +263,7 @@ Prompts:
 - `build_and_test_mod`
 - `build_softbody_mod`
 - `cautious_autonomous_run`
+
+Use `retail_inspect(batch={})` to discover running project revisions. Supply a level with up to 256 named objects, 128 finite XYZ positions and an optional project_id for a single bounded read. Terrain results distinguish terrain height from a vertical static hit within 500 m below the query position. Project telemetry is an optional snapshot from the running project.
+
+Each batch returns the missing names, a UTC observation timestamp and a SHA-256 identifier covering the typed request and observations. Timing and game counters represent one sample. Check the current build and mounted project revision before reusing historical evidence.

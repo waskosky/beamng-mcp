@@ -17,7 +17,7 @@ from mcp.types import ToolAnnotations
 from pydantic import StrictBool
 from starlette.responses import JSONResponse
 
-from .adapters.retail_mcp import GroundQuery, MountedTrial, inspect_retail
+from .adapters.retail_mcp import GroundQuery, MountedTrial, SnapshotQuery, inspect_retail
 from .config import Settings
 from .errors import BeamNGMCPError, SafetyInterlockError
 from .models import (
@@ -576,10 +576,14 @@ def create_mcp_server(
     @mcp.tool(annotations=READ_ONLY)
     @tool_guard
     async def retail_inspect(
-        course: MountedTrial | None = None, ground: GroundQuery | None = None
+        course: MountedTrial | None = None,
+        ground: GroundQuery | None = None,
+        batch: SnapshotQuery | None = None,
     ) -> OperationResult:
-        """Discover retail MCP tools, read a mounted course, or sample the loaded terrain."""
-        return await inspect_retail(course, ground=ground)
+        """Discover game tools, inspect a course or batch object and terrain observations."""
+        return await inspect_retail(
+            course, ground=ground, batch=batch, connection=app_runtime.retail
+        )
 
     @mcp.tool(annotations=DESTRUCTIVE)
     @tool_guard

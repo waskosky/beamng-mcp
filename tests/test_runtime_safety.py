@@ -723,6 +723,15 @@ class FailingShutdownComponent:
             raise RuntimeError(f"{self.label} cleanup failed")
 
 
+class FailingRetail:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    async def close(self) -> None:
+        self.events.append("retail:close")
+        raise RuntimeError("retail cleanup failed")
+
+
 class ClosingLua:
     def __init__(self, events: list[str]) -> None:
         self.events = events
@@ -740,6 +749,7 @@ async def test_shutdown_attempts_every_cleanup_and_aggregates_failures() -> None
     runtime._autonomy_transition_lock = asyncio.Lock()
     runtime.autonomy = FailingShutdownAutonomy(events)  # type: ignore[assignment]
     runtime.jobs = FailingShutdownComponent(events, "jobs", fail=True)  # type: ignore[assignment]
+    runtime.retail = FailingRetail(events)  # type: ignore[assignment]
     runtime.lua = ClosingLua(events)  # type: ignore[assignment]
     runtime.simulator = FailingShutdownComponent(  # type: ignore[assignment]
         events, "simulator", fail=True
@@ -751,10 +761,12 @@ async def test_shutdown_attempts_every_cleanup_and_aggregates_failures() -> None
     assert events == [
         "jobs:shutdown",
         "autonomy:shutdown",
+        "retail:close",
         "lua:close",
         "simulator:shutdown",
     ]
     message = str(raised.value)
+    assert "retail cleanup failed" in message
     assert "autonomy cleanup failed" in message
     assert "jobs cleanup failed" in message
     assert "simulator cleanup failed" in message

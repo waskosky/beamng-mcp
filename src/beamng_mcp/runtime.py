@@ -15,6 +15,7 @@ from pydantic import TypeAdapter
 from . import __version__
 from .adapters.beamngpy_adapter import BeamNGpyAdapter
 from .adapters.lua_bridge import LuaBridgeClient
+from .adapters.retail_session import RetailSession
 from .autodetect import Installation, detect_installation
 from .config import Settings
 from .errors import SafetyInterlockError
@@ -161,6 +162,7 @@ class Runtime:
         self.mods = ModWorkspace(self.settings.workspace)
         self.structural = StructuralModService(self.mods)
         self.jobs = JobManager()
+        self.retail = RetailSession()
         self._lease_task: asyncio.Task[None] | None = None
         self._lease_id: str | None = None
         self._lease_vehicle_name: str | None = None
@@ -230,6 +232,7 @@ class Runtime:
             except Exception as exc:
                 failures.append(f"autonomy: {type(exc).__name__}: {exc}")
             for label, cleanup in (
+                ("Native game", self.retail.close),
                 ("Lua bridge", self.lua.close),
                 ("BeamNGpy", self.simulator.shutdown),
             ):

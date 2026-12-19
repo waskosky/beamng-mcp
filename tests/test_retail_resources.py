@@ -1,0 +1,185 @@
+"""Offline checks for the opt-in retail worker. No sockets, processes or game calls."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+from beamng_mcp import retail_resources as ram
+from beamng_mcp import retail_worker as worker
+
+G = ram.GIB
+PROFILE = "f" * 64
+
+
+def call(action: str, operation: str) -> dict[str, Any]:
+    return {
+        "action": action,
+        "engineTarget": {"engine": "beamng.drive", "context": "runtime"},
+        "params": {"operation": operation},
+    }
+
+
+def test_commit_exhaustion_even_with_available_physical_memory() -> None:
+    counters = ram.classify(100097585152, 99829796864, 68640305152 - 59053936640, 68640305152)
+    assert counters["commitRemainingBytes"] == 267788288
+    assert counters["physicalAvailableBytes"] > 8 * G
+    assert not any(counters["admission"].values())
+    assert not ram.classify(200 * G, 160 * G, 64 * G, 128 * G)["admission"]["launch"]
+    assert not ram.classify(90 * G, 10 * G, 2 * G, 64 * G)["admission"]["continue"]
+    assert all(ram.classify(90 * G, 50 * G, 28 * G, 64 * G)["admission"].values())
+
+
+@pytest.mark.parametrize(
+    ("spare", "physical", "expected"),
+    [
+        (28, 14, ["launch", "load", "mutate", "continue"]),
+        (22, 10, ["load", "mutate", "continue"]),
+        (10, 4, ["mutate", "continue"]),
+        (8, 3, ["continue"]),
+        (7, 20, []),
+        (40, 2, []),
+    ],
+)
+def test_reserves(spare: int, physical: int, expected: list[str]) -> None:
+    counters = ram.classify(88 * G, (88 - spare) * G, physical * G, 64 * G)
+    assert [k for k, v in counters["admission"].items() if v] == expected
+
+
+def test_invalid_windows_sample_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    for row in ((0, 0, 10, 20), (100, 110, 10, 20), (100, 50, -1, 2), (100, 50, 1, 0)):
+        with pytest.raises(ValueError):
+            ram.classify(*row)
+    monkeypatch.setattr(ram.sys, "platform", "linux")
+    sample = ram.sample()
+    assert not sample["observed"] and not any(sample["admission"].values())
+
+
+@pytest.mark.parametrize(
+    ("action", "op"),
+    [
+        ("world.control", "load_level"),
+        ("world.control", "trial_open"),
+        ("world.control", "trial_retry"),
+        ("world.control", "spawn"),
+        ("world.control", "drive"),
+        ("world.control", "drive_to"),
+        ("world.control", "acquire"),
+        ("world.edit", "apply"),
+        ("scenario.run", "start"),
+        ("scenario.run", "watch"),
+    ],
+)
+async def test_no_mutation_at_low_reserve(
+    monkeypatch: pytest.MonkeyPatch, action: str, op: str
+) -> None:
+    response = ram.classify(64 * G, 63 * G, 12 * G, 55 * G)
+    monkeypatch.setattr(ram, "sample", lambda: response)
+    link = AsyncMock()
+    with pytest.raises(worker.FieldError, match="Request not sent"):
+        await worker._execute(link, PROFILE, "world", call(action, op))
+    link.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("action", "op"),
+    [
+        ("world.control", "stop"),
+        ("world.control", "pause"),
+        ("world.control", "release"),
+        ("world.control", "remove"),
+        ("world.control", "trial_exit"),
+        ("world.control", "probe"),
+        ("scenario.run", "cancel"),
+        ("scenario.run", "report"),
+        ("world.edit", "inspect"),
+        ("world.session", "status"),
+        ("world.session", "performance"),
+    ],
+)
+async def test_handback_stays_available(
+    monkeypatch: pytest.MonkeyPatch, action: str, op: str
+) -> None:
+    sample = {"observed": False, "admission": {key: False for key in ram.RESERVES}}
+    monkeypatch.setattr(ram, "sample", lambda: sample)
+    link = AsyncMock()
+    link.execute.return_value = {"ok": True}
+    result = await worker._execute(link, PROFILE, "world", call(action, op))
+    link.execute.assert_awaited_once()
+    if op in ("status", "performance"):
+        assert result["hostMemory"] == sample
+
+
+def test_typed_worker_binds_profile_build_and_operation() -> None:
+    req = call("world.session", "camera")
+    code = worker._command(PROFILE, req)
+    assert PROFILE not in code
+    assert "raiSession.dispatch" in code and ".beamng-mcp-test-user" in code
+    row = json.loads(code.split("[=[", 1)[1].split("]=]", 1)[0])
+    assert row["build"] == worker.BUILD and row["params"] == req["params"]
+    for bad in (
+        call("world.control", "run_lua"),
+        call("studio.apply", "apply"),
+        dict(req, code="run"),
+        dict(req, params={"operation": "camera", "value": "]=]"}),
+    ):
+        with pytest.raises(worker.FieldError):
+            worker._command(PROFILE, bad)
+    with pytest.raises(worker.FieldError):
+        worker._command("unknown", req)
+
+
+async def test_unknown_channel_cannot_be_forwarded() -> None:
+    link = AsyncMock()
+    with pytest.raises(worker.FieldError):
+        await worker._execute(link, PROFILE, "tools/call", call("world.session", "camera"))
+    link.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("mode", ["matched", "wrong-build", "missing-session"])
+async def test_one_bound_batch_call(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    from beamng_mcp.adapters import retail_mcp
+    from beamng_mcp.adapters.retail_session import GamePeer
+    from beamng_mcp.errors import SimulatorConnectionError
+
+    peer = GamePeer(AsyncMock(), {}, frozenset(["run_lua"]))
+    calls = []
+
+    async def read(_: Any, name: str, fields: dict[str, str]) -> dict[str, Any]:
+        code = fields["code"]
+        assert name == "run_lua" and PROFILE not in code
+        assert code.index("ext.dispatch(") < code.index("session.projectObservation(")
+        calls.append(name)
+        return {
+            "build": worker.BUILD if mode != "wrong-build" else "0.44",
+            "sessionId": None if mode == "missing-session" else "a" * 32,
+            "level": "utah",
+            "objects": {},
+            "samples": [],
+        }
+
+    async def execute(fn: Any) -> dict[str, Any]:
+        return await fn(peer)
+
+    link = AsyncMock()
+    link.execute.side_effect = execute
+    monkeypatch.setattr(retail_mcp, "_read_tool", read)
+    request = {"batch": {"level": "utah", "project_id": "loop", "objects": ["Road1"]}}
+    if mode == "matched":
+        row = await worker._execute(link, PROFILE, "inspect", request)
+        assert "tools" not in row and row["evidence"]["missing"] == ["Road1"]
+        assert row["nativeTransport"]["nativeRequests"] == 1
+    else:
+        with pytest.raises(SimulatorConnectionError):
+            await worker._execute(link, PROFILE, "inspect", request)
+    assert calls == ["run_lua"]
+
+
+def test_invalid_identity_never_becomes_code() -> None:
+    with pytest.raises(ValueError):
+        worker.ProfilePin("a" * 64, "]=]").guard()
+    with pytest.raises(ValueError):
+        worker.ProfilePin("a" * 60 + "]=]", worker.BUILD).guard()

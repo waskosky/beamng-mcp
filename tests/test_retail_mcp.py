@@ -70,3 +70,87 @@ async def test_retail_tools_and_typed_readback_with_mock_transport(
     assert mounted["evidence"] == live_result
     assert native_calls[-1]["name"] == "run_lua"
     assert "utah/timeTrial/ridge_run" in native_calls[-1]["arguments"]["code"]
+
+    from beamng_mcp.adapters.retail_mcp import SnapshotQuery
+
+    live_result = {"level": "utah", "build": "test", "objects": {}, "samples": [{"hit": False}]}
+    query = SnapshotQuery(level="utah", objects=["Rail_5"], points=[(1, 2, 3)])
+    result = await inspect_retail(batch=query)
+    observed = result.data["evidence"]
+    assert observed["missing"] == ["Rail_5"]
+    assert observed["snapshotId"].startswith("sha256:") and len(observed["snapshotId"]) == 71
+    assert observed["observedAt"].endswith("+00:00")
+    assert all(observed[k] == v for k, v in live_result.items())
+    assert native_calls[-1]["name"] == "run_lua"
+    assert "Rail_5" in native_calls[-1]["arguments"]["code"]
+    with pytest.raises(ValueError):
+        SnapshotQuery(level="utah", objects=["bad]=]"])
+    with pytest.raises(ValueError):
+        SnapshotQuery(level="utah", points=[(0, 0, 0)] * 129)
+    with pytest.raises(ValueError):
+        await inspect_retail(batch=query, ground=GroundQuery())
+
+    import asyncio
+
+    from beamng_mcp.adapters.retail_session import RetailSession
+    from beamng_mcp.errors import SimulatorConnectionError
+
+    calls.clear()
+    link = RetailSession()
+    first, second = await asyncio.gather(
+        *[inspect_retail(batch=query, connection=link) for _ in range(2)]
+    )
+    assert calls == [
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "tools/call",
+        "tools/call",
+    ]
+    assert not first.data["nativeTransport"]["reused"]
+    assert second.data["nativeTransport"]["reused"]
+    live_result = {**live_result, "build": "changed"}
+    with pytest.raises(SimulatorConnectionError, match="build changed"):
+        await inspect_retail(batch=query, connection=link)
+    assert calls.count("tools/call") == 3
+    restored = await inspect_retail(batch=query, connection=link)
+    assert not restored.data["nativeTransport"]["reused"]
+    assert calls.count("initialize") == 2
+    await link.close()
+
+
+@pytest.mark.asyncio
+async def test_retail_cancel_releases_the_session_without_replaying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from typing import Any
+    from unittest.mock import AsyncMock
+
+    from beamng_mcp.adapters.retail_session import GamePeer, RetailSession
+
+    count = 0
+    started = asyncio.Event()
+    link = RetailSession()
+
+    async def slow(peer: GamePeer) -> dict[str, Any]:
+        nonlocal count
+        count += 1
+        started.set()
+        await asyncio.Event().wait()
+        return {}
+
+    async def serve() -> None:
+        item = await link._queue.get()
+        if item is not None:
+            work, future = item
+            future.set_result(await work(AsyncMock(spec=GamePeer)))
+
+    monkeypatch.setattr(link, "_serve", serve)
+    request = asyncio.create_task(link.execute(slow))
+    await asyncio.wait_for(started.wait(), 2)
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    assert link._task is None and count == 1
+    await link.close()
