@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,14 +20,15 @@ class Installation:
 
 def _steam_roots() -> list[Path]:
     roots: list[Path] = []
-    try:
-        import winreg
+    if sys.platform == "win32":
+        try:
+            import winreg
 
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
-            steam_path, _ = winreg.QueryValueEx(key, "SteamPath")
-            roots.append(Path(steam_path))
-    except (ImportError, OSError):
-        pass
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+                steam_path, _ = winreg.QueryValueEx(key, "SteamPath")
+                roots.append(Path(steam_path))
+        except (ImportError, OSError):
+            pass
 
     for drive in "CDEFGHI":
         roots.extend(

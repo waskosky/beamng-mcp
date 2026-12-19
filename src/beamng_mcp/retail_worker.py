@@ -100,9 +100,7 @@ class NotSent(FieldError):
     """An admission refusal before the mutating dispatch boundary."""
 
 
-def _command(
-    profile: str, payload: dict[str, Any], *, load_spare: int | None = None
-) -> str:
+def _command(profile: str, payload: dict[str, Any], *, load_spare: int | None = None) -> str:
     method = payload.get("action")
     params = payload.get("params")
     target = payload.get("engineTarget")

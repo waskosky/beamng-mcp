@@ -73,31 +73,32 @@ def load_spare(row: dict[str, Any]) -> int | None:
     return max(
         0,
         min(
-            row["commitRemainingBytes"] - max(spare * GIB, int(row["commitLimitBytes"] * share)),
-            row["physicalAvailableBytes"] - ram * GIB,
+            int(row["commitRemainingBytes"])
+            - max(spare * GIB, int(row["commitLimitBytes"] * share)),
+            int(row["physicalAvailableBytes"]) - ram * GIB,
         ),
     )
 
 
 def sample() -> dict[str, Any]:
-    try:
-        if sys.platform != "win32":
-            raise ValueError("Use native Windows counters")
-        data = _PerformanceInfo()
-        data.cb = ctypes.sizeof(data)
-        get_info = ctypes.WinDLL("psapi.dll", use_last_error=True).GetPerformanceInfo
-        get_info.argtypes = [ctypes.POINTER(_PerformanceInfo), ctypes.c_uint32]
-        get_info.restype = ctypes.c_int
-        if not get_info(ctypes.byref(data), data.cb) or not data.page_size:
-            raise OSError("Windows performance counters unavailable")
-        return classify(
-            data.commit_limit * data.page_size,
-            data.commit_total * data.page_size,
-            data.physical_available * data.page_size,
-            data.physical_total * data.page_size,
-        )
-    except (AttributeError, ValueError, OSError):
-        return {"observed": False, "admission": {stage: False for stage in RESERVES}}
+    if sys.platform == "win32":
+        try:
+            data = _PerformanceInfo()
+            data.cb = ctypes.sizeof(data)
+            get_info = ctypes.WinDLL("psapi.dll", use_last_error=True).GetPerformanceInfo
+            get_info.argtypes = [ctypes.POINTER(_PerformanceInfo), ctypes.c_uint32]
+            get_info.restype = ctypes.c_int
+            if not get_info(ctypes.byref(data), data.cb) or not data.page_size:
+                raise OSError("Windows performance counters unavailable")
+            return classify(
+                data.commit_limit * data.page_size,
+                data.commit_total * data.page_size,
+                data.physical_available * data.page_size,
+                data.physical_total * data.page_size,
+            )
+        except (AttributeError, ValueError, OSError):
+            pass
+    return {"observed": False, "admission": {stage: False for stage in RESERVES}}
 
 
 class PressureWindow:
