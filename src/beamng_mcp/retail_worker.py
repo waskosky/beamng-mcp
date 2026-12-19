@@ -100,7 +100,9 @@ class NotSent(FieldError):
     """An admission refusal before the mutating dispatch boundary."""
 
 
-def _command(profile: str, payload: dict[str, Any]) -> str:
+def _command(
+    profile: str, payload: dict[str, Any], *, load_spare: int | None = None
+) -> str:
     method = payload.get("action")
     params = payload.get("params")
     target = payload.get("engineTarget")
@@ -132,6 +134,7 @@ def _command(profile: str, payload: dict[str, Any]) -> str:
             profile=hashlib.sha256(profile.encode()).hexdigest(),
             build=BUILD,
             protocol=1,
+            loadSpareBytes=load_spare,
         ),
         ensure_ascii=True,
         allow_nan=False,
@@ -220,9 +223,15 @@ async def _execute(
     async def admitted(peer: GamePeer) -> dict[str, Any]:
         nonlocal declined
         # Discovery can take seconds. Sample again at the last local boundary.
-        if stage and pressure and not pressure.observe()["admission"][stage]:
+        fresh = pressure.observe() if stage and pressure else counters
+        if stage and not fresh["admission"][stage]:
             declined = True
             return {}
+        if stage == "load":
+            return await _world(
+                peer,
+                _command(profile, payload, load_spare=retail_resources.load_spare(fresh)),
+            )
         return await _world(peer, code)
 
     response = await link.execute(admitted)

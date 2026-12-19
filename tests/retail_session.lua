@@ -128,6 +128,9 @@ do
  local files={["/settings/rai-world-index.json"]="index",["/art/x.dae"]="mesh",["/art/y.lua"]="code"}
  local index={digest=a,pages={{{"art/x.dae",b,4,"track"},{"art/y.lua",c,4,"ride"}}}}
  local pin={digest=a,indexSha256=a,files=2,pages=1,level="level",excludedMetadata=1}
+ assert(packages.fits(nil,nil) and not packages.fits(pin,100))
+ pin.hostBytes=1024
+ assert(not packages.fits(pin,nil) and not packages.fits(pin,1023) and packages.fits(pin,1024))
  local out={level="level"}
  local params={worldDigest=a,page=1}
  local hashes={index=a,mesh=b,code=c}

@@ -62,6 +62,23 @@ def classify(limit: int, committed: int, available: int, physical: int) -> dict[
     }
 
 
+def load_spare(row: dict[str, Any]) -> int | None:
+    """Additional, uncommitted package allowance beyond the cold level floor."""
+    keys = ("commitLimitBytes", "commitRemainingBytes", "physicalAvailableBytes")
+    if not row.get("observed") or not row.get("admission", {}).get("load"):
+        return None
+    if any(type(row.get(k)) is not int or row[k] < 0 for k in keys):
+        return None
+    spare, ram, share = RESERVES["load"]
+    return max(
+        0,
+        min(
+            row["commitRemainingBytes"] - max(spare * GIB, int(row["commitLimitBytes"] * share)),
+            row["physicalAvailableBytes"] - ram * GIB,
+        ),
+    )
+
+
 def sample() -> dict[str, Any]:
     try:
         if sys.platform != "win32":

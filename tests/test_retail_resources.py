@@ -293,3 +293,15 @@ async def test_discovery_binds_sorted_tool_names(monkeypatch: pytest.MonkeyPatch
     result = await worker._world(peer, "placeholder")
     assert result["advertisedToolCount"] == 3
     assert result["advertisedToolNamesSha256"] == hashlib.sha256(b"a\nrun_lua\nz").hexdigest()
+
+
+def test_level_load_reserves_allowance_for_selected_package() -> None:
+    assert ram.load_spare({}) is None
+    assert ram.load_spare(ram.classify(80 * G, 61 * G, 15 * G, 64 * G)) is None
+    assert ram.load_spare(ram.classify(80 * G, 56 * G, 18 * G, 64 * G)) == 2 * G
+    assert ram.load_spare(ram.classify(160 * G, 113 * G, 12 * G, 64 * G)) == 2 * G
+    request = call("world.control", "load_level")
+    code = worker._command(PROFILE, request, load_spare=3 * G)
+    assert json.loads(code.split("[=[", 1)[1].split("]=]", 1)[0])["loadSpareBytes"] == 3 * G
+    with pytest.raises(worker.FieldError):
+        worker._command(PROFILE, dict(request, loadSpareBytes=10 * G))

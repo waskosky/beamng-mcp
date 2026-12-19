@@ -10,9 +10,14 @@ local function member(s)
     not s:find("[^a-zA-Z0-9_./%-]") and not s:find("..",1,true) and
     not s:find("//",1,true) and not s:find("/%.") and not s:lower():match("^rai/")
 end
+function M.fits(pin,spare)
+  if not pin then return true end
+  return type(pin.hostBytes)=="number" and pin.hostBytes>=0 and
+    type(spare)=="number" and pin.hostBytes<=spare
+end
 function M.describe(pin)
   if not pin then return nil end
-  return {digest=pin.digest,level=pin.level,pages=pin.pages,files=pin.files,
+  return {digest=pin.digest,level=pin.level,pages=pin.pages,files=pin.files,hostBytes=pin.hostBytes,
     excludedMetadata=pin.excludedMetadata,indexSha256=pin.indexSha256}
 end
 function M.read(out,p,pin)

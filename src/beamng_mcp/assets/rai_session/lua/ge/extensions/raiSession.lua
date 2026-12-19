@@ -209,6 +209,9 @@ local function run(q)
     return observe.read(S,out,p,projects)
   end
   if q.action=="world.control" and p.operation=="load_level" then
+    if not packages.fits(profile.world,q.loadSpareBytes) then
+      return {error="Package needs more host memory above the level load reserve"}
+    end
     if t.sessionId~=S.id or t.world~=worldName or t.context~="runtime" or p.discardSession~=true or
         out.activeMission or out.missionTransition or out.editorActive or next(S.leases) or next(S.spawned) or S.beginLoad then
       return {error="Cannot replace a busy, unpinned or edited game"}
