@@ -114,6 +114,8 @@ likewise calls out test-type/object-bound mismatches as a common cause of missed
 
 | Tool | Purpose |
 | --- | --- |
+| `mod_time_trial` | Preview, create, inspect, move checkpoints, and pack a course with a vehicle configuration |
+| `retail_inspect` | Discover native BeamNG.drive MCP tools, sample ground, or read a mounted course |
 | `mod_scaffold` | Create Lua, vehicle, level, or mixed workspace |
 | `mod_file_list` | Paths, sizes, SHA-256 revisions |
 | `mod_file_read` | Bounded UTF-8 read with revision |
@@ -125,6 +127,24 @@ likewise calls out test-type/object-bound mismatches as a common cause of missed
 | `job_get` | One job's stage, cancellability, progress, result, and error |
 | `job_list` | Recent jobs with stage and cancellability metadata |
 | `job_cancel` | Cancel cooperative work; blocking stages return retry guidance |
+
+### Time-trial authoring
+
+Call `mod_time_trial` with a `request` containing the operation, a workspace
+`mod_name`, and a BeamNG `level`. Use `preview` or `create` with a `course` that
+defines the vehicle model, optional part and tuning overrides, a start pose and
+the ordered checkpoints. Use BeamNG world XYZ meters and XYZW quaternions.
+
+Use `inspect` to get the race file SHA-256 and stable checkpoint IDs. Provide
+`expected_revision` and a new position with `preview_move` or `move`. The move
+returns the prior position for a revision-checked inverse move. `pack` checks
+the race, mission and vehicle links against the workspace, then returns the ZIP
+and its SHA-256. Creation and packing work with the game closed.
+
+Enable the native MCP server in BeamNG.drive to use `retail_inspect`. With empty
+arguments it lists advertised tools. A `ground` query samples the player
+vehicle's location or a supplied world point. A `course` query takes
+`mod_name`, `level` and `vehicle_model` and reads the package mounted in the game.
 
 ## Blender-evidenced soft-body authoring
 

@@ -41,7 +41,7 @@ re-run against it. See the version-provenance table in `AGENTS.md`.
 
 ## What is included
 
-- 57 typed MCP tools across simulator, scenario, traffic, environment, vehicle, sensor, map, Lua,
+- 59 typed MCP tools across simulator, scenario, traffic, environment, vehicle, sensor, map, Lua,
   mod, soft-body authoring, job, and autonomous-driving domains.
 - Read-only MCP resources for status, vehicles, jobs, autonomy, and the soft-body authoring
   contract, plus guided workflow prompts.
@@ -225,6 +225,12 @@ rejection was seen on. The small model is a repeatable runtime smoke baseline, n
 claim; see [Development](docs/DEVELOPMENT.md) for the pinned, downloads-off test procedure.
 
 ## Mod and map workflows
+
+Use `mod_time_trial` to author a point-to-point course and a stock-vehicle
+configuration in the workspace. Preview the generated files, create them, and
+inspect the race revision before moving a checkpoint or packaging the ZIP.
+`retail_inspect` can discover the game's native loopback MCP tools, sample a
+loaded level, or inspect a mounted course. See the [tool workflows](docs/TOOLS.md#time-trial-authoring).
 
 A safe mod build looks like:
 

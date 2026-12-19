@@ -367,12 +367,32 @@ async def test_mcp_capability_gauntlet_tracer_scenario(tmp_path: Path) -> None:
                 try:
                     registered = await session.list_tools()
                     registered_tool_names = [tool.name for tool in registered.tools]
-                    assert len(registered_tool_names) == len(set(registered_tool_names)) == 57
+                    assert len(registered_tool_names) == len(set(registered_tool_names)) == 59
                     capabilities = _structured(await session.call_tool("capabilities_get", {}))
                     assert capabilities["mode"] == "offline"
-                    assert len(capabilities["tools"]) == len(set(capabilities["tools"])) == 57
+                    assert len(capabilities["tools"]) == len(set(capabilities["tools"])) == 59
                     assert set(capabilities["tools"]) == set(registered_tool_names)
                     declared_tools = set(registered_tool_names)
+                    assert not (
+                        await session.call_tool(
+                            "mod_time_trial",
+                            {
+                                "request": {
+                                    "operation": "preview",
+                                    "mod_name": "gauntlet_course",
+                                    "level": "smallgrid",
+                                    "course": {
+                                        "author": "Test",
+                                        "title": "Test",
+                                        "vehicle_model": "pickup",
+                                        "start_position": [0, 0, 0],
+                                        "start_rotation": [0, 0, 0, 1],
+                                        "checkpoints": [[0, 10, 0], [0, 20, 0]],
+                                    },
+                                }
+                            },
+                        )
+                    ).isError
 
                     resources = await session.list_resources()
                     assert {str(resource.uri) for resource in resources.resources} == {
@@ -1615,6 +1635,7 @@ async def test_mcp_capability_gauntlet_tracer_scenario(tmp_path: Path) -> None:
                             scenario = None
                         with contextlib.suppress(Exception):
                             await session.call_tool("simulator_disconnect", {})
+            declared_tools.remove("retail_inspect")
             assert called_tools == declared_tools, {
                 "missing": sorted(declared_tools - called_tools),
                 "unexpected": sorted(called_tools - declared_tools),
