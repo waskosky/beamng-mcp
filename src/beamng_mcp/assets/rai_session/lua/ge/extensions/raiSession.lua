@@ -40,6 +40,10 @@ end
 
 -- Only a bound project can supply samples from its simulation phase.
 -- These callbacks are deliberately absent from client command dispatch.
+function M.projectContext(id,revision)
+  if not S.id or S.level~=getCurrentLevelIdentifier() then return end
+  return recording.context(S,id,revision)
+end
 function M.projectRecording(id,revision,descriptor)
   return recording.begin(S,id,revision,descriptor)
 end
@@ -51,7 +55,7 @@ function M.projectFinish(id,revision,key,count,dropped)
 end
 
 local function reset(level)
-  S.recordings=nil
+  S.recordings,S.build,S.worldDigest=nil,nil,nil
   drive.stop(S,"world")
   S.trial=nil
   S.run,S.beginLoad,S.loadAt,S.destination=nil,nil,nil,nil
@@ -170,7 +174,8 @@ local function run(q)
   local level=getCurrentLevelIdentifier() or ""
   if level~=S.level then reset(level) end
   if not S.id then
-    S.id=q.generation
+    S.id,S.build=q.generation,q.build
+    S.worldDigest=profile.world and profile.world.digest or nil
     event("connected",{world=level})
   end
   local worldName=level=="" and "menu" or level

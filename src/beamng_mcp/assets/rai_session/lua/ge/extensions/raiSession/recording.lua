@@ -88,6 +88,13 @@ local function binding(S,id,rev)
     and #id<=64 and id:match("^[a-z][a-z0-9_-]*$") and digest(rev)
     and type(b)=="table" and b.level==S.level and b.revision==rev and b
 end
+-- Copy only public identity values. Never hand the producer the session table,
+-- binding reference, operator profile or any means to start a session.
+function M.context(S,id,rev)
+  if not binding(S,id,rev) or type(S.build)~="string" or type(S.epoch)~="number"
+      or (S.worldDigest~=nil and not digest(S.worldDigest)) then return end
+  return {sessionId=S.id,levelId=S.level,epoch=S.epoch,build=S.build,worldDigest=S.worldDigest}
+end
 local function stop(w,reason,lost)
   w.state=reason
   w.dropped=w.dropped+lost

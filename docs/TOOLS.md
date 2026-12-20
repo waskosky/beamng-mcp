@@ -219,8 +219,14 @@ simulation update. The client has read access only. Never expose a general
 script or use a separate MCP call for each actor. The RAI observation
 contract specifies the measurement, field types and expectations.
 
-1. Call `projectRecording(projectId, revision, descriptor)` on the
-   loaded `raiSession` extension after establishing the session. Include
+1. After the first authenticated read in the loaded level, call
+   `extensions.raiSession.projectContext(projectId, revision)` from the
+   registered observer. Wait if absent. It returns a copy of the session ID,
+   level ID, epoch, build and optional selected world digest. Recheck these
+   before each window. No profile key, lease or session table is shared.
+   Compare against the operator's independent target and mounted bytes.
+   Call `projectRecording(projectId, revision, descriptor)` on the
+   same extension. Include
    `sessionId`, `kind` (`crossing` or `ride`), `mechanismId`, `phase`,
    `artifactSHA256` and `policySHA256`. Keep the returned integer capture ID.
 2. Call `projectSample(projectId, revision, captureId, row)` for each

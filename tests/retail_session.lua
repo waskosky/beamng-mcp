@@ -301,3 +301,54 @@ do
   assert(page(k).error)
   print("crossing and passenger recorder bounds, isolation and loss passed")
 end
+
+do
+  -- Bind the real entry point, including its first-read and world-change gates.
+  local dir=root.."/lua/ge/extensions/"
+  local noop=function() end
+  package.loaded["raiSession/drive"]={stop=noop}
+  package.loaded["raiSession/edit"]={}
+  package.loaded["raiSession/observe"]={read=function(_,out) return out end}
+  package.loaded["raiSession/trial"]={}
+  package.loaded["raiSession/control"]={stop=noop,status=noop}
+  for _,part in ipairs({"packages","recording"}) do
+    package.loaded["raiSession/"..part]=dofile(dir.."raiSession/"..part..".lua")
+  end
+  local name,rev,level="sample",string.rep("d",64),"grid"
+  raiProjectBindings={[name]={level=level,revision=rev}}
+  local game=dofile(dir.."raiSession.lua")
+  local function current() return game.projectContext(name,rev) end
+  local digest=string.rep("e",64)
+  local cfg={profile="local",world={digest=digest},build="one"}
+  beamng_version=cfg.build
+  function jsonReadFile() return cfg end
+  local function yes() return true end
+  FS={fileExists=yes}
+  be={getEnabled=yes,getPhysicsRunning=yes,getSimulationTimeScale=function() return 1 end}
+  simTimeAuthority={getPause=function() return false end,get=function() return 1 end}
+  extensions={}
+  getCurrentLevelIdentifier=function() return level end
+  local request={action="world.session",params={operation="status"},engineTarget={},
+    generation="first",protocol=1,build=cfg.build,profile="wrong"}
+  assert(not current() and game.dispatch(request).error and not current())
+  request.profile="local"
+  assert(game.dispatch(request).sessionId=="first")
+  local copy=assert(current())
+  assert(copy.worldDigest==digest and copy.levelId=="grid" and copy.build=="one")
+  local fields={sessionId=true,epoch=true,levelId=true,worldDigest=true,build=true}
+  for k in pairs(copy) do assert(fields[k]) end
+  copy.sessionId,copy.worldDigest="untrusted",nil
+  assert(current().sessionId=="first" and current().worldDigest==digest)
+  assert(not game.projectContext(name,string.rep("0",64)) and not game.projectContext("other",rev))
+  level="other"
+  assert(not current())
+  game.onClientEndMission()
+  level="grid"
+  assert(not current())
+  request.generation="second"
+  cfg.world=nil
+  assert(game.dispatch(request).sessionId=="second")
+  assert(current().epoch>copy.epoch and not current().worldDigest)
+  assert(not game.projectRecording(name,rev,{sessionId="first"}))
+  print("registration-scoped producer identity and restart passed")
+end
