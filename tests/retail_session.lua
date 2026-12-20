@@ -201,3 +201,103 @@ do
  assert(packet.recordsProduced==260 and packet.recordsDropped==258 and packet.truncated)
  print("two-sided static queries and dropped ring counts passed")
 end
+
+do
+  local observe=dofile(root.."/lua/ge/extensions/raiSession/observe.lua")
+  local revision=string.rep("b",64)
+  raiProjectBindings={yard={level="grid",revision=revision,misses=12,cycles=14,secret="local"}}
+  local projects={yard=revision}
+  observe.player=function() return {id=43} end
+  scenetree={
+    findObject=function(k)
+      if k=="Arm" then return {getID=function() return 5 end,getName=function() return k end,
+        getClassName=function() return "TSStatic" end,getField=function() return "arm.dae" end} end
+    end,
+    findObjectById=function() return nil end
+  }
+  Engine={Render={getVRAMUsage=function() return {availableBytes=1024} end}}
+  local params={operation="status",binding={revision=revision,names={"Arm","Sign"},previousIds={8},
+    points={{3,1,5}},build="test"}}
+  local function check()
+    return observe.read({},{inLevel=true,build="test"},params,projects,"yard")
+  end
+  local frame=check()
+  local evidence=assert(frame.bindingEvidence)
+  assert(frame.player.id==43 and frame.videoAvailableBytes==1024)
+  assert(evidence.telemetry.misses==12 and evidence.telemetry.cycles==14 and not evidence.telemetry.secret)
+  assert(evidence.previousIds["8"]==false and evidence.objects.Arm.id==5 and not evidence.objects.Sign)
+  assert(evidence.samples[1].surfaceZ==0 and evidence.revision==revision)
+  params.binding.revision=string.rep("d",64)
+  assert(check().bindingState=="unconfirmed" and not check().bindingEvidence)
+  print("one-frame contract observation passed")
+end
+
+do
+  local recorder=dofile(root.."/lua/ge/extensions/raiSession/recording.lua")
+  local S={level="grid",id="session"}
+  local id,rev="yard",string.rep("b",64)
+  local descr={sessionId="session",kind="crossing",mechanismId="main",phase="tick",
+      artifactSHA256=string.rep("c",64),policySHA256=string.rep("f",64)}
+  local function sample(i)
+    return {sessionId=S.id,mechanismId="main",phase="tick",sequence=i,simS=i/10,
+      actors={{id="rail",lowM=1,highM=2,sweptLowM=1,sweptHighM=2,velocityMps=0,stopRequested=true}},
+      arms={{id="left",angleDeg=0,peakAbsDeg=0}},missSamples=0,warning=false,
+      closeRequested=true,surveyComplete=true,warningContinuous=false,roadBlocked=true,
+      motion={{id="rail",position={0,1,2},velocity={0,0,0},damage=0,contact="unknown",owner="manual"}}}
+  end
+  local function start() return recorder.begin(S,id,rev,descr) end
+  local function push(k,r) return recorder.push(S,id,rev,k,r) end
+  local function page(k,o)
+    return recorder.read(S,{},{operation="recording",expectedRevision=rev,captureId=k,offset=o or 0},id)
+  end
+  assert(not recorder.begin(S,id,"bad",descr))
+  local k=assert(start())
+  assert(not start() and page(k).error)
+  for i=1,18 do
+    local r=sample(i)
+    assert(push(k,r))
+    r.actors[1].lowM=999
+    r.motion[1].position[1]=12
+  end
+  assert(recorder.finish(S,id,rev,k,18,0) and not push(k,sample(19)))
+  local first=page(k)
+  assert(first.recording.state=="sealed" and #first.samples==16 and #page(k,16).samples==2)
+  assert(first.samples[1].actors[1].lowM==1 and first.samples[1].motion[1].position[1]==0)
+  assert(page(k,18).error and page(k,-1).error)
+  for _,key in ipairs({"unexpected","phase","simS","sequence","sessionId","mechanismId"}) do
+    k=assert(start())
+    assert(push(k,sample(1)))
+    local bad=sample(2)
+    bad[key]="wrong"
+    assert(not push(k,bad))
+    assert(page(k).recording.dropped==1 and page(k).recording.state=="invalid")
+  end
+  assert(page(1).error)
+  k=assert(start())
+  assert(push(k,sample(1)) and push(k,sample(2)))
+  assert(recorder.finish(S,id,rev,k,2,3))
+  assert(page(k).recording.dropped==3)
+  k=assert(start())
+  assert(push(k,sample(1)))
+  raiProjectBindings[id]={revision=rev,level="grid"}
+  assert(not push(k,sample(2)) and page(k).recording.state=="rebound")
+  k=assert(start())
+  local n=0
+  repeat n=n+1 until not push(k,sample(n))
+  assert(n<=2049 and page(k).recording.state=="capacity")
+  descr.kind="ride"
+  k=assert(start())
+  for i=1,3 do
+    local r={sessionId=S.id,mechanismId="main",phase="tick",sequence=i,simS=i/10,
+      actorId="x",seatId="s",occupantId=false,mode="physical",controller="player",
+      manualOverride=false,actor={0,0,0},platform={0,0,0},door="locked",lockedThroughout=true,
+      blocked=false,landing=false,request=false}
+    assert(push(k,r))
+  end
+  assert(recorder.finish(S,id,rev,k,3,0) and page(k).samples[1].occupantId==false)
+  local listing=recorder.read(S,{}, {operation="recordings",expectedRevision=rev},id)
+  assert(#listing.recordings==4)
+  S.recordings=nil
+  assert(page(k).error)
+  print("crossing and passenger recorder bounds, isolation and loss passed")
+end

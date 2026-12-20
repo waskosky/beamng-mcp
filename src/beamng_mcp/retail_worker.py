@@ -8,9 +8,9 @@ requires the marked profile and checks the game build in the same engine call.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
+import math
 import re
 import secrets
 import sys
@@ -27,6 +27,7 @@ from .adapters.retail_mcp import (
     inspect_retail,
 )
 from .adapters.retail_session import GamePeer, RetailSession
+from .retail_history import WorkerHistory
 
 BUILD = "0.41.0.0.332972"
 LIMIT = 1024 * 1024
@@ -67,6 +68,8 @@ ALLOWED = {
     },
     "world.session": {
         "package_check",
+        "recordings",
+        "recording",
         "trial",
         "levels",
         "telemetry",
@@ -100,6 +103,46 @@ class NotSent(FieldError):
     """An admission refusal before the mutating dispatch boundary."""
 
 
+def _binding_request(params: dict[str, Any], target: dict[str, Any]) -> None:
+    binding = params["binding"]
+    if (
+        params.get("operation") not in ("status", "context")
+        or not target.get("world")
+        or not target.get("sessionId")
+        or not isinstance(target.get("project"), str)
+        or not re.fullmatch("[a-z][a-z0-9_-]{0,63}", target["project"])
+        or not isinstance(binding, dict)
+        or set(binding) != {"revision", "build", "names", "previousIds", "points"}
+        or binding.get("build") != BUILD
+        or not isinstance(binding.get("revision"), str)
+        or not re.fullmatch("[a-f0-9]{64}", binding["revision"])
+    ):
+        raise FieldError("Expected a pinned project contract")
+    names, ids, points = binding["names"], binding["previousIds"], binding["points"]
+    if (
+        not isinstance(names, list)
+        or len(names) > 256
+        or any(
+            not isinstance(x, str) or not re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,95}", x)
+            for x in names
+        )
+        or len(set(names)) != len(names)
+        or not isinstance(ids, list)
+        or len(ids) > len(names)
+        or any(type(x) is not int or not 0 < x <= 2147483647 for x in ids)
+        or len(set(ids)) != len(ids)
+        or not isinstance(points, list)
+        or len(points) > 128
+        or any(
+            not isinstance(p, list)
+            or len(p) != 3
+            or any(type(x) not in (int, float) or abs(x) > 1e7 or not math.isfinite(x) for x in p)
+            for p in points
+        )
+    ):
+        raise FieldError("Invalid project observation fields")
+
+
 def _command(profile: str, payload: dict[str, Any], *, load_spare: int | None = None) -> str:
     method = payload.get("action")
     params = payload.get("params")
@@ -115,6 +158,36 @@ def _command(profile: str, payload: dict[str, Any], *, load_spare: int | None = 
         or not re.fullmatch("[0-9a-f]{64}", profile)
     ):
         raise FieldError("Unsupported session request")
+    if params.get("operation") in ("recordings", "recording"):
+        listing = params["operation"] == "recordings"
+        if (
+            not target.get("world")
+            or not target.get("sessionId")
+            or not isinstance(target.get("project"), str)
+            or not re.fullmatch("[a-z][a-z0-9_-]{0,63}", target["project"])
+            or set(params)
+            != (
+                {"operation", "expectedRevision"}
+                if listing
+                else {"operation", "expectedRevision", "captureId", "offset"}
+            )
+            or not isinstance(params.get("expectedRevision"), str)
+            or not re.fullmatch("[a-f0-9]{64}", params["expectedRevision"])
+            or (
+                not listing
+                and (
+                    type(params["captureId"]) is not int
+                    or not 1 <= params["captureId"] <= 2147483647
+                    or type(params["offset"]) is not int
+                    or not 0 <= params["offset"] < 2048
+                )
+            )
+        ):
+            raise FieldError("Expected a pinned project recording")
+    if "binding" in params:
+        if method != "world.session":
+            raise FieldError("Expected a session read")
+        _binding_request(params, target)
     if params.get("operation") == "package_check" and (
         set(params) != {"operation", "worldDigest", "page"}
         or not isinstance(params["worldDigest"], str)
@@ -217,11 +290,18 @@ async def _execute(
         raise NotSent(f"{reason}. Request not sent. Stop or release, then check session status.")
 
     declined = False
+    binding = "binding" in payload["params"]
 
     async def admitted(peer: GamePeer) -> dict[str, Any]:
         nonlocal declined
         # Discovery can take seconds. Sample again at the last local boundary.
-        fresh = pressure.observe() if stage and pressure else counters
+        fresh = pressure.observe() if (stage or binding) and pressure else counters
+        if binding and not fresh["admission"]["mutate"]:
+            # Preserve a light status read even if an optional contract scan is too expensive.
+            small = dict(payload, params={"operation": "status"})
+            result = await _world(peer, _command(profile, small))
+            result["bindingDeferred"] = True
+            return result
         if stage and not fresh["admission"][stage]:
             declined = True
             return {}
@@ -251,10 +331,49 @@ async def _execute(
     return response
 
 
+async def _recorded(
+    link: RetailSession,
+    pressure: retail_resources.PressureWindow,
+    history: WorkerHistory,
+    req: dict[str, Any],
+) -> dict[str, Any]:
+    profile = req["profileKey"]
+    if not isinstance(profile, str) or not re.fullmatch("[0-9a-f]{64}", profile):
+        raise FieldError("Invalid profile")
+    payload = req["payload"]
+    category = (
+        {"world.edit": "edit", "world.control": "control", "scenario.run": "scenario"}.get(
+            payload.get("action"), "read"
+        )
+        if req["channel"] == "world"
+        else "inspect"
+    )
+    history.begin(profile, category)
+    try:
+        data = await _execute(link, profile, req["channel"], payload, pressure)
+    except NotSent:
+        history.note(category, "not-sent")
+        raise
+    except FieldError:
+        history.note(category, "rejected")
+        raise
+    except Exception:
+        history.note(category, "unknown")
+        raise
+    history.note(category, "reply")
+    history.frame(data)
+    if "memoryWindow" in data:
+        data["memoryWindow"]["history"] = history.summary()
+        data["memoryWindow"]["vramAvailableBytes"] = data.get("videoAvailableBytes")
+    return data
+
+
 async def serve() -> None:
     link = RetailSession()
     pressure = retail_resources.PressureWindow()
-    monitor = asyncio.create_task(pressure.watch())
+    history = WorkerHistory()
+    done = asyncio.Event()
+    monitor = asyncio.create_task(history.monitor(pressure, done))
     try:
         while True:
             line = await asyncio.to_thread(sys.stdin.buffer.readline, LIMIT + 1)
@@ -267,9 +386,7 @@ async def serve() -> None:
                 rid = req["id"]
                 if not re.fullmatch("[0-9a-f]{24}", rid):
                     return
-                data = await _execute(
-                    link, req["profileKey"], req["channel"], req["payload"], pressure
-                )
+                data = await _recorded(link, pressure, history, req)
                 reply = {"id": rid, "data": data}
             except NotSent as exc:
                 reply = {"id": rid, "error": str(exc)[:240], "notSent": True}
@@ -287,10 +404,10 @@ async def serve() -> None:
             sys.stdout.buffer.write(encoded)
             sys.stdout.buffer.flush()
     finally:
-        monitor.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await monitor
+        done.set()
+        history.due.set()
         await link.close()
+        await monitor
 
 
 if __name__ == "__main__":

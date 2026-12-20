@@ -1,6 +1,7 @@
 -- This module has no socket, file writes, script evaluator or arbitrary tool dispatch.
 -- It only accepts the private companion protocol on the explicitly marked test profile.
 local M = {}
+local recording = require("raiSession/recording")
 local trial = require("raiSession/trial")
 local packages = require("raiSession/packages")
 local drive = require("raiSession/drive")
@@ -37,7 +38,20 @@ function M.projectEvent(id,revision,row)
   event("project",detail)
 end
 
+-- Only a bound project can supply samples from its simulation phase.
+-- These callbacks are deliberately absent from client command dispatch.
+function M.projectRecording(id,revision,descriptor)
+  return recording.begin(S,id,revision,descriptor)
+end
+function M.projectSample(id,revision,key,row)
+  return recording.push(S,id,revision,key,row)
+end
+function M.projectFinish(id,revision,key,count,dropped)
+  return recording.finish(S,id,revision,key,count,dropped)
+end
+
 local function reset(level)
+  S.recordings=nil
   drive.stop(S,"world")
   S.trial=nil
   S.run,S.beginLoad,S.loadAt,S.destination=nil,nil,nil,nil
@@ -184,6 +198,10 @@ local function run(q)
   out.missionTransition=gameplay_missions_missionManager and
     gameplay_missions_missionManager.isCurrentlyProcessingStep() or false
   if q.action=="world.session" then
+    if p.operation=="recordings" or p.operation=="recording" then
+      if not t.project or not t.world or not t.sessionId then return {error="Pin the recording session"} end
+      return recording.read(S,out,p,t.project)
+    end
     if p.operation=="package_check" then
       if not t.sessionId or not t.world or out.transitioning or out.missionTransition then
         return {error="Pin a stable world session before verifying package bytes"}
@@ -208,7 +226,7 @@ local function run(q)
     if p.operation=="status" or p.operation=="snapshot" or p.operation=="capabilities" or p.operation=="context" then
       control.status(S,out)
     end
-    return observe.read(S,out,p,projects)
+    return observe.read(S,out,p,projects,t.project)
   end
   if q.action=="world.control" and p.operation=="load_level" then
     if not packages.fits(profile.world,q.loadSpareBytes) then

@@ -6,7 +6,6 @@ No polling thread, GPU capture, process inventory or edits to machine settings.
 
 from __future__ import annotations
 
-import asyncio
 import ctypes
 import json
 import sys
@@ -117,6 +116,9 @@ class PressureWindow:
     def observe(self) -> dict[str, Any]:
         row = sample()
         now = time.monotonic()
+        # A stalled sampler cannot certify uninterrupted healthy capacity.
+        if self._recent and not 0 <= now - self._recent[-1][0] <= 2:
+            self._recovery = {stage: (now, now, 0) for stage in RESERVES}
         if len(self._recent) == self._recent.maxlen:
             self._dropped += 1
         self._recent.append(
@@ -152,11 +154,6 @@ class PressureWindow:
             "recovering": sorted(self._recovery),
             "vramAvailableBytes": None,
         }
-
-    async def watch(self) -> None:
-        while True:
-            self.observe()
-            await asyncio.sleep(1)
 
 
 def phase(action: str, op: str) -> str | None:

@@ -305,3 +305,68 @@ def test_level_load_reserves_allowance_for_selected_package() -> None:
     assert json.loads(code.split("[=[", 1)[1].split("]=]", 1)[0])["loadSpareBytes"] == 3 * G
     with pytest.raises(worker.FieldError):
         worker._command(PROFILE, dict(request, loadSpareBytes=10 * G))
+
+
+def test_contract_selection_cannot_extend_private_read_scope() -> None:
+    req = call("world.session", "status")
+    req["engineTarget"].update(project="yard", sessionId="a" * 32, world="grid")
+    contract = dict(
+        revision="c" * 64, build=worker.BUILD, names=["Sign1"], previousIds=[3], points=[[1, 2, 3]]
+    )
+    req["params"]["binding"] = contract
+    assert worker._command(PROFILE, req)
+    for changes in [
+        dict(names=["a", "a"]),
+        dict(previousIds=[2, 3]),
+        dict(previousIds=[False]),
+        dict(points=[[1, 2, True]]),
+        dict(extra={}),
+        dict(build="other"),
+        dict(names=["a/b"]),
+    ]:
+        req["params"]["binding"] = dict(contract, **changes)
+        with pytest.raises(worker.FieldError):
+            worker._command(PROFILE, req)
+    req["params"] = dict(operation="recordings", expectedRevision="b" * 64)
+    assert worker._command(PROFILE, req)
+    req["params"].update(operation="recording", captureId=1, offset=16)
+    assert worker._command(PROFILE, req)
+    for changes in [
+        dict(offset=-1),
+        dict(captureId=False),
+        dict(offset=2048),
+        dict(samples=[]),
+        dict(operation="projectRecording"),
+        dict(expectedRevision="bad"),
+    ]:
+        with pytest.raises(worker.FieldError):
+            worker._command(PROFILE, dict(req, params=dict(req["params"], **changes)))
+    req["engineTarget"].pop("project")
+    with pytest.raises(worker.FieldError):
+        worker._command(PROFILE, req)
+
+
+async def test_pressure_falls_during_optional_project_check(monkeypatch) -> None:
+    req = call("world.session", "status")
+    req["engineTarget"].update(project="yard", sessionId="a" * 32, world="grid")
+    req["params"]["binding"] = dict(
+        revision="c" * 64, build=worker.BUILD, names=["Sign1"], previousIds=[], points=[]
+    )
+    high = ram.classify(88 * G, 55 * G, 20 * G, 64 * G)
+    low = ram.classify(88 * G, 84 * G, 2 * G, 64 * G)
+    readings = iter([high, low, low])
+    monkeypatch.setattr(ram, "sample", lambda: next(readings))
+
+    async def invoke(peer, code):
+        assert "binding" not in code and "Sign1" not in code
+        return {"level": "grid"}
+
+    async def execute(fn):
+        return await fn(None)
+
+    monkeypatch.setattr(worker, "_world", invoke)
+    link = AsyncMock()
+    link.execute.side_effect = execute
+    result = await worker._execute(link, PROFILE, "world", req, ram.PressureWindow())
+    assert result["bindingDeferred"] and not result["hostMemory"]["admission"]["mutate"]
+    assert link.execute.await_count == 1

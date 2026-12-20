@@ -246,8 +246,47 @@ function M.inspect(names,previousIds)
   return {objects=result,previousIds=ids}
 end
 
-function M.read(S,out,p,projects)
+-- A resumption may compare a verified archive page with this exact status
+-- frame. The operator-selected registry only declares the revision and counters.
+local function contract(p,project)
+  local t=rawget(_G,"raiProjectBindings")[project]
+  local found=M.inspect(p.names,p.previousIds)
+  if found.error then return nil end
+  local telemetry={}
+  for _,k in ipairs({"ready","misses","lateEntries","cycles","errors","signalLosses",
+                     "brakeRequests","protectionSamples","obstructions","stops","releases"}) do
+    if type(t[k])=="boolean" or numeric(t[k]) then telemetry[k]=t[k] end
+  end
+  found.samples={}
+  for i,pos in ipairs(p.points) do found.samples[i]=survey(vec(pos),500) end
+  found.telemetry,found.revision=telemetry,t.revision
+  return found
+end
+
+function M.read(S,out,p,projects,project)
   local op=p.operation
+  if op=="status" or op=="context" or op=="capabilities" or op=="survey" then
+    -- Do not derive an allowance by subtracting counters with different scopes.
+    local video=videoMemory()
+    if video.availableBytes and (not video.totalBytes or video.availableBytes<=video.totalBytes) then
+      out.videoAvailableBytes=math.floor(video.availableBytes)
+    end
+  end
+  if p.binding then
+    local c=p.binding
+    if (op~="status" and op~="context") or not project or projects[project]~=c.revision
+        or c.build~=out.build or out.transitioning or out.missionTransition or not out.inLevel
+        or #c.names>256 or #c.previousIds>#c.names or #c.points>128 then
+      out.bindingState="unconfirmed"
+    else
+      local ok,found=pcall(contract,c,project)
+      if ok and found and #jsonEncode(found)<=512*1024 then
+        out.bindingEvidence=found
+      else
+        out.bindingState="incomplete"
+      end
+    end
+  end
   if op=="status" or op=="capabilities" then
     out.projects=projects
     out.capabilities={"world.session","world.control","world.edit","scenario.run"}

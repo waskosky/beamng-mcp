@@ -185,12 +185,62 @@ While the private worker is running it samples once per second and at request
 boundaries. After a low or missing reading, that phase needs three healthy
 readings spanning at least two seconds without a sampling gap over two seconds.
 Status, performance and capabilities include a bounded `memoryWindow` of up to
-120 readings, drop count, minima and recovering phases. Video memory is unknown.
+120 readings, drop count, minima and recovering phases. A sampling gap over two
+seconds also starts recovery. Only an explicit renderer count in available
+bytes is used for survey pacing. Unknown video capacity stays unknown.
 A low reading cannot interrupt an already issued game operation. Release, cancellation, inspection and
 cleanup remain available on low or missing counters. The installer's launch
 check and the worker's admission limits do not prevent all out-of-memory
 failures. Keep this test separate from heavy builds. The older BeamNGpy and
 custom bridge compatibility matrix is independent of this retail adapter.
+
+### Worker history and project observations
+
+The native worker saves a rolling diagnostic checkpoint under its own
+`~/.rai/history/worker-health.sqlite3`. The writer runs separately from
+the simulation and request loop. It samples Windows counters once a second
+and normally saves every two seconds. It keeps at most 16 workers, 120
+readings and 64 boundary events per worker. Events hold an ordinal, class,
+outcome and host time. The file excludes requests, responses, free text,
+paths and raw settings. The prior worker summary is scoped to the same
+operator profile. A worker with no final checkpoint may be running or
+interrupted. A reply alone cannot establish success. Storage failure never
+prevents release. Check observed game state and receipts before recovery.
+
+The paired RAI adapter can include a verified set of object names, previous
+IDs and support origins with a single pinned status or context read.
+An unconfirmed revision cannot return a comparison. Under pressure this
+optional scan can fall back to status. Verify package mounts separately.
+
+### Project-supplied gameplay recordings
+
+A registered project can call the following extension functions in its own
+simulation update. The client has read access only. Never expose a general
+script or use a separate MCP call for each actor. The RAI observation
+contract specifies the measurement, field types and expectations.
+
+1. Call `projectRecording(projectId, revision, descriptor)` on the
+   loaded `raiSession` extension after establishing the session. Include
+   `sessionId`, `kind` (`crossing` or `ride`), `mechanismId`, `phase`,
+   `artifactSHA256` and `policySHA256`. Keep the returned integer capture ID.
+2. Call `projectSample(projectId, revision, captureId, row)` for each
+   synchronized observation. Start at sequence 1. Repeat the identity and
+   use simulation seconds. For ride fields with no occupant, request or
+   landing pass explicit `false` in Lua. The paired reader restores null.
+   The optional motion array accepts at most eight measured actors.
+3. Call `projectFinish(projectId, revision, captureId, count, dropped)`.
+   Check each return. Rejected inputs, rebinding or exhausted capacity
+   invalidate the window. A producer must report loss upstream of the hook.
+4. Read `recordings` for the pinned project, then `recording` pages of up
+   to 16 samples for one completed capture. A session can hold four windows.
+   A new window can evict the oldest finished one. A window holds up to
+   2,048 samples or 16,384 units. A crossing costs two plus one per actor
+   and arm. A ride costs eight. Add three per motion observation. Resetting
+   the world drops all windows. Export before restarting.
+
+The producer must measure each signal independently. The extension cannot
+establish physical truth from declared state or reconstruct missing data.
+A successful offline review cannot authorize control or clear earlier alarms.
 
 ## Blender-evidenced soft-body authoring
 
