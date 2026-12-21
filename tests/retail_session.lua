@@ -307,7 +307,7 @@ do
   local dir=root.."/lua/ge/extensions/"
   local noop=function() end
   package.loaded["raiSession/drive"]={stop=noop}
-  package.loaded["raiSession/edit"]={}
+  package.loaded["raiSession/edit"]={run=function(_,out) return out end}
   package.loaded["raiSession/observe"]={read=function(_,out) return out end}
   package.loaded["raiSession/trial"]={}
   package.loaded["raiSession/control"]={stop=noop,status=noop}
@@ -340,6 +340,24 @@ do
   copy.sessionId,copy.worldDigest="untrusted",nil
   assert(current().sessionId=="first" and current().worldDigest==digest)
   assert(not game.projectContext(name,string.rep("0",64)) and not game.projectContext("other",rev))
+  local t={project=name,world=level,sessionId="first",context="runtime"}
+  request.action,request.engineTarget,request.params="world.edit",t,{operation="inspect"}
+  local origin=assert(game.dispatch(request).editOrigin)
+  assert(origin.assembly==digest and origin.trial=="none" and origin.revision==rev)
+  request.params={operation="apply"}
+  assert(game.dispatch(request).error)
+  request.params.expectedOrigin=origin
+  assert(game.dispatch(request).editOrigin)
+  raiProjectBindings[name].revision=string.rep("f",64)
+  assert(game.dispatch(request).error)
+  raiProjectBindings[name].revision=rev
+  cfg.trial={archive=string.rep("f",64)}
+  assert(game.dispatch(request).error)
+  cfg.trial=nil
+  cfg.world.digest=string.rep("0",64)
+  assert(game.dispatch(request).error)
+  cfg.world.digest=digest
+  request.action,request.engineTarget,request.params="world.session",{},{operation="status"}
   level="other"
   assert(not current())
   game.onClientEndMission()

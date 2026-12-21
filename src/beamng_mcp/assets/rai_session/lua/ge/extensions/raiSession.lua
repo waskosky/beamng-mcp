@@ -176,6 +176,7 @@ local function run(q)
   if not S.id then
     S.id,S.build=q.generation,q.build
     S.worldDigest=profile.world and profile.world.digest or nil
+    S.trialDigest=profile.trial and profile.trial.archive or nil
     event("connected",{world=level})
   end
   local worldName=level=="" and "menu" or level
@@ -267,7 +268,25 @@ local function run(q)
     return drive.run(S,out,p,t)
   end
   if q.action=="world.control" and p.operation=="stop" then drive.stop(S,"stop") end
-  if q.action=="world.edit" then return edit.run(S,out,p,t) end
+  if q.action=="world.edit" then
+    -- Same level does not imply the same mounted project after a restore.
+    local selected=profile.world and profile.world.digest or nil
+    local trialId=profile.trial and profile.trial.archive or nil
+    if S.worldDigest~=selected or S.trialDigest~=trialId or
+       (profile.world and not selected) or (profile.trial and not trialId) then
+      return {error="Session package selection changed. Inspect the installation"}
+    end
+    local origin={assembly=selected or "none",trial=trialId or "none",
+      revision=projects[t.project] or "none"}
+    if p.operation~="inspect" then
+      if type(p.expectedOrigin)~="table" then return {error="Refresh the edit preview"} end
+      for k,v in pairs(origin) do
+        if p.expectedOrigin[k]~=v then return {error="Edit origin changed. Inspect the workspace"} end
+      end
+    end
+    out.editOrigin=origin
+    return edit.run(S,out,p,t)
+  end
   if q.action=="world.control" then return control.run(S,out,p,t) end
   return {error="Unsupported world action"}
 end

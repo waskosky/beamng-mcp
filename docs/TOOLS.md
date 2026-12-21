@@ -186,8 +186,17 @@ boundaries. After a low or missing reading, that phase needs three healthy
 readings spanning at least two seconds without a sampling gap over two seconds.
 Status, performance and capabilities include a bounded `memoryWindow` of up to
 120 readings, drop count, minima and recovering phases. A sampling gap over two
-seconds also starts recovery. Only an explicit renderer count in available
-bytes is used for survey pacing. Unknown video capacity stays unknown.
+seconds also starts recovery. The optional Windows NVIDIA reading is separate from the renderer.
+The resources command takes a single reading. A running worker queries only the
+system nvidia-smi executable in the background at five-second intervals, with a
+1.5 second timeout. `memoryWindow.hostAdapters` includes free and total bytes for
+each reported card, without names or identifiers. Incomplete readings or a sample
+older than eight seconds are unknown. History keeps the lowest reported free count
+across all cards and the number of successful samples. These values cannot identify
+the active card, prove renderer headroom or increase an admission budget.
+The private edit adapter now returns its exact assembly, trial archive and registered
+project revision at inspection and compares them again before preflight and apply.
+An older RAI client must be updated before it can edit.
 A low reading cannot interrupt an already issued game operation. Release, cancellation, inspection and
 cleanup remain available on low or missing counters. The installer's launch
 check and the worker's admission limits do not prevent all out-of-memory

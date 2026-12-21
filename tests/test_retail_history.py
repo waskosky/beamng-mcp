@@ -140,3 +140,34 @@ async def test_periodic_sampling_and_clean_shutdown(tmp_path: Path, monkeypatch)
         h.due.set()
         await task
     assert history._previous(db, h.scope, "")["state"] == "closed"
+
+
+async def test_adapter_resource_is_independent_of_game_and_survives_restart(monkeypatch, tmp_path):
+    window = ram.PressureWindow()
+    h = history.WorkerHistory(tmp_path / "gpu.db")
+    h.begin("d" * 64, "read")
+    done = asyncio.Event()
+    monkeypatch.setattr(ram, "sample", lambda: GOOD)
+    monkeypatch.setattr(ram, "adapter_sample", lambda: ram._adapters(b"4096,183\n3072,271"))
+    sampled = asyncio.Event()
+    record = window.record_adapters
+
+    def accept(started, cards):
+        record(started, cards)
+        sampled.set()
+
+    monkeypatch.setattr(window, "record_adapters", accept)
+    task = asyncio.create_task(h.monitor(window, done))
+    try:
+        await asyncio.wait_for(sampled.wait(), 5)
+        assert (
+            window.adapters()["observed"]
+            and h.summary()["minimumAdapterFreeBytes"] == 183 * ram.MIB
+        )
+    finally:
+        done.set()
+        h.due.set()
+        await task
+    restored = history._previous(h.path, h.scope, "")
+    assert restored["minimumVideoBytes"] is None
+    assert restored["adapterSamples"] == 1 and restored["minimumAdapterFreeBytes"] == 183 * ram.MIB

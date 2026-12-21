@@ -19,6 +19,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import retail_resources
 from .retail_resources import PressureWindow
 
 KEEP = 16
@@ -58,6 +59,8 @@ def _previous(path: Path, scope: str, own: str) -> dict[str, Any]:
         "minimumCommitBytes": _number(record["minimumCommitBytes"]),
         "minimumPhysicalBytes": _number(record["minimumPhysicalBytes"]),
         "minimumVideoBytes": _number(record["minimumVideoBytes"]),
+        "minimumAdapterFreeBytes": _number(record.get("minimumAdapterFreeBytes")),
+        "adapterSamples": _number(record.get("adapterSamples")),
         "unobserved": _number(record["unobserved"]),
         "overwritten": _number(record["overwritten"]),
         "unknownReplies": _number(record["unknownReplies"]),
@@ -111,6 +114,8 @@ class WorkerHistory:
         self.dropped = 0
         self.unobserved = 0
         self.video: int | None = None
+        self.adapter_min: int | None = None
+        self.adapter_samples = 0
         self.sim_ms: int | None = None
         self.last_frame: float | None = None
         self.due = asyncio.Event()
@@ -170,6 +175,8 @@ class WorkerHistory:
             "pressureReadings": self.pressure,
             "samples": len(self.readings),
             "overwritten": self.dropped,
+            "minimumAdapterFreeBytes": self.adapter_min,
+            "adapterSamples": self.adapter_samples,
         }
 
     async def save(self, *, closed: bool = False) -> None:
@@ -189,6 +196,8 @@ class WorkerHistory:
                 overwritten=self.dropped,
                 unobserved=self.unobserved,
                 pressureReadings=self.pressure,
+                minimumAdapterFreeBytes=self.adapter_min,
+                adapterSamples=self.adapter_samples,
                 unknownReplies=self.unknown,
             )
             for i, field in enumerate(
@@ -220,6 +229,23 @@ class WorkerHistory:
                 self.previous = {"state": "unavailable"}
 
     async def monitor(self, window: PressureWindow, done: asyncio.Event) -> None:
+        async def graphics() -> None:
+            # Never hold a request, the host sampler or release on the graphics driver.
+            while not done.is_set():
+                started = time.monotonic()
+                cards = await asyncio.to_thread(retail_resources.adapter_sample)
+                window.record_adapters(started, cards)
+                if window.adapters()["observed"]:
+                    free = min(card["freeBytes"] for card in cards)
+                    self.adapter_min = (
+                        free if self.adapter_min is None else min(self.adapter_min, free)
+                    )
+                    self.adapter_samples += 1
+                try:
+                    await asyncio.wait_for(done.wait(), timeout=5)
+                except TimeoutError:
+                    pass
+
         # Sample independently of the low-rate storage task.
         async def writer() -> None:
             while not done.is_set():
@@ -239,6 +265,7 @@ class WorkerHistory:
 
         async with asyncio.TaskGroup() as group:
             group.create_task(writer())
+            group.create_task(graphics())
             while not done.is_set():
                 self.observe(window.observe())
                 try:

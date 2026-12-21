@@ -370,3 +370,41 @@ async def test_pressure_falls_during_optional_project_check(monkeypatch) -> None
     result = await worker._execute(link, PROFILE, "world", req, ram.PressureWindow())
     assert result["bindingDeferred"] and not result["hostMemory"]["admission"]["mutate"]
     assert link.execute.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"",
+        b"N/A, 14",
+        b"208,3\nunknown",
+        b"0,0",
+        b"90,91",
+        b"45,-1",
+        b"2,1,1",
+        b"3,1\n" * 17,
+        b" " * 2048 + b"8,7",
+        b"01234567890,1",
+    ],
+)
+def test_gpu_rejects_incomplete_inventory(payload):
+    assert ram._adapters(payload) == []
+
+
+def test_gpu_expiry_and_separate_renderer_budget(monkeypatch):
+    sample = ram._adapters(b"6144,  0\r\n12288, 9511\r\n")
+    assert sample == [
+        dict(totalBytes=6 * G, freeBytes=0),
+        dict(totalBytes=12 * G, freeBytes=9511 * ram.MIB),
+    ]
+    window = ram.PressureWindow()
+    window.record_adapters(30, sample)
+    monkeypatch.setattr(ram.time, "monotonic", lambda: 35)
+    result = window.summary()
+    assert result["vramAvailableBytes"] is None
+    assert result["hostAdapters"]["ageMs"] == 5000
+    result["hostAdapters"]["devices"].clear()
+    assert len(window.adapters()["devices"]) == 2
+    for stamp in (29, 38.01):
+        monkeypatch.setattr(ram.time, "monotonic", lambda t=stamp: t)
+        assert window.adapters() == {"observed": False}
